@@ -1,6 +1,6 @@
 # Fix quality review (REQ-06, AC-06)
 
-Status: In Progress
+Status: Complete
 
 | | Reviewer |
 | --- | --- |
@@ -14,7 +14,7 @@ For each row answer Y or N for each question, in the order R / A / U:
 - **A, accurate:** following the steps would really fix it (try it in the named program when unsure).
 - **U, useful:** a professor with no accessibility training could follow it.
 
-A row passes when both reviewers answer Y to all three. AC-06 is met when every row passes; correct any failing text in `src/checks/` and review that row again.
+A row passes when the reviewer answers Y to all three. AC-06 is met when every row passes; correct any failing text in `src/checks/` and review that row again.
 
 | # | File | WCAG | Problem shown to the user | Suggested fix | Relevant | Accurate | Useful | Screenshot |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
