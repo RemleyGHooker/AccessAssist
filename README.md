@@ -135,7 +135,7 @@ One suite, [`src/cases.js`](src/cases.js), drives both CI (`npm test`) and the d
 
 Tests marked *own system* check a Team 19 design requirement through a Team 19 extension (fault injection, `checks_run`, `no-store`). T-35 to T-38 are included because the pod contract does not say that every team must read colors from these places. They run whenever the target is our own system (locally, in CI, on the deployed service) and are skipped, never failed, for other teams' systems.
 
-Fixtures that should produce specific criteria are checked for *exactly* those criteria, so both missed violations and false positives fail. [`test/analyzer.test.js`](test/analyzer.test.js) adds unit tests for each rule (contrast math, decorative images, RoleMap figures, Word highlights, Groq fallback, and so on). The fix wording itself (AC-06 quality) still needs human review against the pod rubric; [`docs/fix-quality-review.md`](docs/fix-quality-review.md) is the sheet for it and is not filled in yet.
+Fixtures that should produce specific criteria are checked for *exactly* those criteria, so both missed violations and false positives fail. [`test/analyzer.test.js`](test/analyzer.test.js) adds unit tests for each rule (contrast math, decorative images, RoleMap figures, Word highlights, Groq fallback, and so on). The fix wording itself (AC-06 quality) was reviewed by hand against the pod rubric (relevance, accuracy, usefulness): one team member rated all 36 fixes on 2026-12-12 and all passed. Ratings and screenshots are in [`docs/fix-quality-review.md`](docs/fix-quality-review.md).
 
 **Coverage in the tester's report.**
 

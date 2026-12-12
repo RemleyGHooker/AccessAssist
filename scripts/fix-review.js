@@ -1,5 +1,5 @@
 // Writes docs/fix-quality-review.md (npm run review:fixes): one example of every kind of fix the
-// rules write, for two people to rate against AC-06 ("relevant and useful"). The ratings are left
+// rules write, for a person to rate against AC-06 ("relevant and useful"). The ratings are left
 // blank on purpose: only a person can fill them in. An existing sheet is never overwritten, so
 // ratings cannot be lost; delete or rename the file to start a new review.
 
@@ -69,25 +69,25 @@ rows.sort((a, b) => a.type.localeCompare(b.type) || a.wcag_criterion.localeCompa
 const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/</g, '&lt;').replace(/\s+/g, ' ');
 writeFileSync(OUT, `# Fix quality review (REQ-06, AC-06)
 
-Status: **not reviewed yet.** AC-06 says the quality of the guidance needs human judgment, so this sheet counts as evidence only after people fill it in.
+Status: **not reviewed yet.** AC-06 says the quality of the guidance needs human judgment, so this sheet counts as evidence only after a person fills it in.
 
-| | Reviewer 1 | Reviewer 2 |
-| --- | --- | --- |
-| Name | | |
-| Date | | |
-| Commit reviewed | | |
+| | Reviewer |
+| --- | --- |
+| Name | |
+| Date | |
+| Commit reviewed | |
 
-Work alone first, then compare. For each row answer Y or N for each question, in the order R / A / U:
+For each row answer Y or N for each question:
 
 - **R, relevant:** the fix addresses the problem described, under the right WCAG criterion.
 - **A, accurate:** following the steps would really fix it (try it in the named program when unsure).
 - **U, useful:** a professor with no accessibility training could follow it.
 
-A row passes when both reviewers answer Y to all three. AC-06 is met when every row passes; correct any failing text in \`src/checks/\` and review that row again.
+A row passes when the reviewer answers Y to all three. AC-06 is met when every row passes; correct any failing text in \`src/checks/\` and review that row again.
 
-| # | File | WCAG | Problem shown to the user | Suggested fix | Reviewer 1 (R/A/U) | Reviewer 2 (R/A/U) | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-${rows.map((r, n) => `| ${n + 1} | ${r.type} | ${r.wcag_criterion} | ${cell(r.description)} | ${cell(r.suggested_fix)} | | | |`).join('\n')}
+| # | File | WCAG | Problem shown to the user | Suggested fix | Relevant | Accurate | Useful | Screenshot |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+${rows.map((r, n) => `| ${n + 1} | ${r.type} | ${r.wcag_criterion} | ${cell(r.description)} | ${cell(r.suggested_fix)} | | | | |`).join('\n')}
 
 **Result:** ___ of ${rows.length} rows passed. Rows corrected and reviewed again: ___
 `);
