@@ -2,7 +2,7 @@
 
 <!-- Generated from src/design.js by `npm run design:doc`. Do not edit by hand; CI fails if this file is out of date. -->
 
-**Design version:** Team 19 design v6.0 (Phase 5 Figure 1 request workflow and state model and Figure 2 architecture, plus the Phase 6 format checks).
+**Design version:** Team 19 design v6.0 (Phase 6 Figure 1 request workflow and state model and Figure 2 architecture).
 
 Each design requirement is one element of our design models. When our tester runs against our own system, `coverage.model` in its report counts how many of these were evaluated by at least one executed test (pass or fail). Tests are defined in [`src/cases.js`](../src/cases.js). Requirements with no tests in the suite are listed honestly and counted as not covered.
 

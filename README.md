@@ -177,6 +177,10 @@ Live tester: https://accessassist-git-365255122806.europe-west1.run.app/tester
 
 The service scales to zero when idle, so the first request after a quiet period takes a few extra seconds while it starts.
 
+**Operations:** [`docs/runbook.md`](docs/runbook.md) covers deploying, rolling back, health metrics, log searches and common problems.
+
+**Diagrams (Phase 6):** [request workflow](Diagrams/phase6/figure1-request-workflow-phase6.png), [architecture](Diagrams/phase6/figure2-architecture-phase6.png), [data flow and trust boundaries](Diagrams/phase6/figure3-data-flow-phase6.png) and [fault tree](Diagrams/phase6/figure4-fault-tree-phase6.png). The `.dot` sources are in the same folder.
+
 ## Data handling
 
 Uploads are held in memory for one request and dropped once the answer is sent. Nothing is written to disk or a database. Keys belong in Google Secret Manager or GitHub secrets, never in this repo (`.env` is git-ignored). Each request logs one JSON line (method, path, status, error code, latency, version), visible in Cloud Run Logs.

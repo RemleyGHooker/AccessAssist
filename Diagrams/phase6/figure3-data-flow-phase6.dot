@@ -1,0 +1,66 @@
+digraph F3 {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=12, nodesep=0.55, ranksep=0.75, pad=0.3, compound=true,
+         label="Figure 3. Data-flow diagram with trust boundaries (Phase 6, release 0.6.0)", labelloc=t];
+  node  [fontname="Helvetica", fontsize=10, color="#37474F", style=filled, fillcolor="#FFFFFF"];
+  edge  [fontname="Helvetica", fontsize=9, color="#37474F"];
+
+  subgraph cluster_net {
+    label="TB1: public internet (untrusted, no sign-in)"; style=dashed; penwidth=2; color="#C62828"; fontcolor="#C62828";
+    user [label="E1 Faculty / course staff\n(browser)", shape=box, fillcolor="#E3F2FD"];
+    pod  [label="E2 Pod testers and graders\n(API callers)", shape=box, fillcolor="#E3F2FD"];
+  }
+
+  subgraph cluster_run {
+    label="TB2: Cloud Run container (Team 19 code, runs as a non-root user)"; style=dashed; penwidth=2; color="#1565C0"; fontcolor="#1565C0";
+    p1 [label="P1 Route and log\n(app.js)", shape=ellipse];
+    p2 [label="P2 Check upload\n(system.js: size, level,\ntype, content)", shape=ellipse];
+    p3 [label="P3 Evaluate\n(analyzer.js, checks/)", shape=ellipse];
+    p4 [label="P4 Test interface\n(test-interface.js, coverage.js)", shape=ellipse];
+    p5 [label="P5 Run cross-team suite\n(tester.js, targets.js)", shape=ellipse];
+    d1 [label="D1 Upload buffer\n(memory, one request)", shape=cylinder, fillcolor="#FFF8E1"];
+    d2 [label="D2 System test sessions\nand coverage (memory)", shape=cylinder, fillcolor="#FFF8E1"];
+    d3 [label="D3 Tester sessions and\nreports (memory)", shape=cylinder, fillcolor="#FFF8E1"];
+  }
+
+  subgraph cluster_google {
+    label="TB3: Google Cloud project (team accounts only)"; style=dashed; penwidth=2; color="#2E7D32"; fontcolor="#2E7D32";
+    d4 [label="D4 Cloud Logging", shape=cylinder, fillcolor="#FFF8E1"];
+    build [label="P6 Cloud Build\n(builds and deploys main)", shape=ellipse];
+  }
+
+  subgraph cluster_third {
+    label="TB4: outside services"; style=dashed; penwidth=2; color="#6A1B9A"; fontcolor="#6A1B9A";
+    target [label="E3 Target system\n(Team 19 or Team 20)", shape=box, fillcolor="#E3F2FD"];
+    groq [label="E4 Groq API\n(not configured)", shape=box, style="dashed,filled", fillcolor="#FAFAFA"];
+  }
+
+  gh [label="E5 GitHub repository\n(outside service)", shape=box, fillcolor="#E3F2FD"];
+
+  user -> p1 [dir=both, label="HTTPS: file, wcag_level /\nreport or error"];
+  pod  -> p1 [dir=both, label="HTTPS: files, session_id, target_url,\ntest headers / results, test reports"];
+  p1 -> p2 [label="/system/analyze"];
+  p1 -> p4 [label="/system/test/*: session_id"];
+  p1 -> p5 [label="/tester/*: target_url, session_id"];
+  p2 -> d1 [label="file bytes"];
+  p2 -> d2 [label="session lookup for\nsimulated faults", dir=back];
+  p2 -> p3 [label="file type, level"];
+  d1 -> p3 [label="file bytes"];
+  p4 -> d2 [dir=both, label="session,\nline counts"];
+  p5 -> d3 [dir=both, label="session,\nresults"];
+  p5 -> target [dir=both, label="HTTPS: generated test files,\nsession_id / answers"];
+  p3 -> groq [dir=both, style=dashed, label="only if a key is set: criterion, problem,\nfix, short snippet / reworded fix"];
+  p1 -> d4 [label="method, path, status, error code,\ntime, version (no file content)"];
+  p3 -> d4 [label="stack trace of an\nunexpected failure"];
+  gh -> build [label="source on push to main"];
+  build -> p1 [style=dashed, label="new revision", lhead=cluster_run, constraint=false];
+
+  legend [shape=plain, style="", label=<
+   <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="2" COLOR="#90A4AE" BGCOLOR="white">
+   <TR><TD COLSPAN="2" ALIGN="LEFT"><B>Legend</B></TD></TR>
+   <TR><TD ALIGN="LEFT">Box (E)</TD><TD ALIGN="LEFT">external entity</TD></TR>
+   <TR><TD ALIGN="LEFT">Ellipse (P)</TD><TD ALIGN="LEFT">process</TD></TR>
+   <TR><TD ALIGN="LEFT">Cylinder (D)</TD><TD ALIGN="LEFT">data store; D1 to D3 are lost on restart</TD></TR>
+   <TR><TD ALIGN="LEFT">Dashed frame (TB)</TD><TD ALIGN="LEFT">trust boundary</TD></TR>
+   <TR><TD ALIGN="LEFT">Two-way arrow</TD><TD ALIGN="LEFT">request / answer</TD></TR>
+   </TABLE>>];
+}

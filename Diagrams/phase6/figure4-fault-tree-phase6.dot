@@ -1,0 +1,68 @@
+digraph F4 {
+  graph [rankdir=LR, fontname="Helvetica", fontsize=12, nodesep=0.16, ranksep=0.35, pad=0.3, splines=polyline,
+         label="Figure 4. Fault tree: POST /system/analyze with one valid, supported file of 10 MB or less (Phase 6, release 0.6.0)", labelloc=t];
+  node  [fontname="Helvetica", fontsize=10, color="#37474F", shape=box, style=filled, fillcolor="#FFFFFF"];
+  edge  [color="#37474F", arrowhead=none];
+
+  top [label="TOP: The system cannot produce a\nsuccessful response (200 with a complete\nreport) within 30 seconds (REQ-12)", fillcolor="#FFCDD2", penwidth=2];
+  o0 [label="OR", shape=circle, width=0.5, fixedsize=true, fillcolor="#CFD8DC"]; top -> o0;
+
+  a [label="A. The request never reaches\na running container"];
+  b [label="B. The answer takes\nlonger than 30 s"];
+  c [label="C. The container stops\nduring the request"];
+  d [label="D. The system answers,\nbut with an error"];
+  o0 -> {a b c d};
+
+  oa [label="OR", shape=circle, width=0.5, fixedsize=true, fillcolor="#CFD8DC"]; a -> oa;
+  a1 [label="A1. User's network\nor DNS fails", shape=ellipse];
+  a2 [label="A2. Cloud Run outage in\neurope-west1 (only region)", shape=ellipse];
+  a3 [label="A3. The live revision\ncannot start or route"];
+  oa -> {a1 a2 a3};
+  aa3 [label="AND", shape=circle, width=0.5, fixedsize=true, fillcolor="#B3E5FC"]; a3 -> aa3;
+  a31 [label="A3a. A faulty change\nreaches main", shape=ellipse];
+  a32 [label="A3b. CI does not catch it, or it is\npushed despite a failure (deploy\ndoes not wait for CI)", shape=ellipse];
+  aa3 -> {a31 a32};
+
+  ob [label="OR", shape=circle, width=0.5, fixedsize=true, fillcolor="#CFD8DC"]; b -> ob;
+  b1 [label="B1. The request waits\nbehind other evaluations"];
+  b2 [label="B2. Slow upload from\nthe user's network", shape=ellipse];
+  b3 [label="B3. A cold start adds to\na long evaluation"];
+  ob -> {b1 b2 b3};
+  ab1 [label="AND", shape=circle, width=0.5, fixedsize=true, fillcolor="#B3E5FC"]; b1 -> ab1;
+  b11 [label="B1a. Several large files\narrive together (no\nrate limit or sign-in)", shape=ellipse];
+  b12 [label="B1b. One instance, one Node.js\nthread: evaluations run\none after another", shape=ellipse];
+  ab1 -> {b11 b12};
+  ab3 [label="AND", shape=circle, width=0.5, fixedsize=true, fillcolor="#B3E5FC"]; b3 -> ab3;
+  b31 [label="B3a. The service had\nscaled to zero", shape=ellipse];
+  b32 [label="B3b. File near\nthe limits", shape=ellipse];
+  ab3 -> {b31 b32};
+
+  oc [label="OR", shape=circle, width=0.5, fixedsize=true, fillcolor="#CFD8DC"]; c -> oc;
+  c1 [label="C1. Out of memory"];
+  c2 [label="C2. Process crash outside\nthe handled failures", shape=ellipse];
+  oc -> {c1 c2};
+  ac1 [label="AND", shape=circle, width=0.5, fixedsize=true, fillcolor="#B3E5FC"]; c1 -> ac1;
+  c11 [label="C1a. Several large uploads\nheld in memory at once", shape=ellipse];
+  c12 [label="C1b. Total passes the\ncontainer memory limit", shape=ellipse];
+  ac1 -> {c11 c12};
+
+  od [label="OR", shape=circle, width=0.5, fixedsize=true, fillcolor="#CFD8DC"]; d -> od;
+  d1 [label="D1. 422: page is over 150,000\nelements or 1,000 levels\n(documented limit)", shape=ellipse];
+  d2 [label="D2. 422: the parser cannot\nread a valid file", shape=ellipse];
+  d3 [label="D3. 503: a parser or\nrule crashes", shape=ellipse];
+  d4 [label="D4. Groq failure\nblocks the report"];
+  od -> {d1 d2 d3 d4};
+  ad4 [label="AND", shape=circle, width=0.5, fixedsize=true, fillcolor="#B3E5FC"]; d4 -> ad4;
+  d41 [label="D4a. Groq is turned on\nand fails (off in\ndeployment)", shape=ellipse];
+  d42 [label="D4b. The 8 s timeout and\nrule-written fallback\nalso fail", shape=ellipse];
+  ad4 -> {d41 d42};
+
+  legend [shape=plain, style="", label=<
+   <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="2" COLOR="#90A4AE" BGCOLOR="white">
+   <TR><TD COLSPAN="2" ALIGN="LEFT"><B>Legend</B></TD></TR>
+   <TR><TD ALIGN="LEFT">OR gate</TD><TD ALIGN="LEFT">any one input causes the event above</TD></TR>
+   <TR><TD ALIGN="LEFT">AND gate</TD><TD ALIGN="LEFT">all inputs are needed</TD></TR>
+   <TR><TD ALIGN="LEFT">Box</TD><TD ALIGN="LEFT">event broken down further</TD></TR>
+   <TR><TD ALIGN="LEFT">Ellipse</TD><TD ALIGN="LEFT">basic event</TD></TR>
+   </TABLE>>];
+}
