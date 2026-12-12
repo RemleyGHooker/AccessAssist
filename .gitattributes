@@ -1,0 +1,3 @@
+# The same line endings on every computer, so generated files compare equal (docs/design-requirements.md).
+* text=auto eol=lf
+*.png binary

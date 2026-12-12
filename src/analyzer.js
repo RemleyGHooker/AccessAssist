@@ -69,15 +69,18 @@ export async function analyze({ mime, buffer, wcagLevel, fault = null }) {
 
   try {
     const rules = fault === 'evaluation-crash' ? withCrash(engine.rules) : engine.rules;
-    const { issues, checks_run, omitted } = await runRules(rules, ctx, wcagLevel);
+    const { issues, checks_run, omitted, notes } = await runRules(rules, ctx, wcagLevel);
     const finalIssues = await improveFixes(issues, { fileType: engine.label });
     const result = { wcag_level: wcagLevel, issues: finalIssues, checks_run, no_violations_detected: finalIssues.length === 0 };
-    if (finalIssues.length === 0) result.message = NO_VIOLATIONS;
+    const message = [];
+    if (finalIssues.length === 0) message.push(NO_VIOLATIONS);
     const extra = Object.entries(omitted);
     if (extra.length > 0) {
-      result.message = `Showing the first ${MAX_ISSUES_PER_CRITERION} issues per criterion. Also found: `
-        + extra.map(([c, n]) => `${n} more under ${c}`).join(', ') + '. Fixing the pattern behind the listed issues usually fixes the rest.';
+      message.push(`Showing the first ${MAX_ISSUES_PER_CRITERION} issues per criterion. Also found: `
+        + extra.map(([c, n]) => `${n} more under ${c}`).join(', ') + '. Fixing the pattern behind the listed issues usually fixes the rest.');
     }
+    message.push(...notes); // what a rule could not check in this file (Phase 6), so silence is never read as a pass
+    if (message.length > 0) result.message = message.join(' ');
     return result;
   } catch (e) {
     if (e instanceof DependencyUnavailableError) throw e;

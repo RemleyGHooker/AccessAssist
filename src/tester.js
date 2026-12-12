@@ -10,7 +10,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { cases, runCase, COMPONENTS, TOTAL_ACCEPTANCE_CRITERIA } from './cases.js';
 import { modelCoverage } from './design.js';
-import { checkTarget, isOwnSystem } from './targets.js';
+import { isOwnSystem, pinnedFetch, resolveTarget } from './targets.js';
 
 // Hosts that sleep when idle can take up to ~60 s to wake, so setup waits up to 90 s for the
 // target before giving up.
@@ -23,7 +23,7 @@ const SOURCES = ['tester', 'system', 'communication', 'unknown'];
 export function createTesterRouter() {
   const router = express.Router();
   router.use(express.json());
-  // session_id -> { target_url, own, state: 'ready'|'running'|'done'|'aborted', report }
+  // session_id -> { target_url, send, own, state: 'ready'|'running'|'done'|'aborted', report }
   const sessions = new Map();
 
   router.get('/', (_req, res) => res.json({
@@ -33,13 +33,14 @@ export function createTesterRouter() {
 
   router.post('/test/setup', async (req, res) => {
     const target = req.body?.target_url;
-    const refused = await checkTarget(target);
+    const { refused, addresses } = await resolveTarget(target);
     if (refused) return res.status(refused.status).json({ message: refused.message, source: refused.source });
 
     const session_id = randomUUID();
+    const send = pinnedFetch(addresses); // every request of this session goes to the addresses just checked
     let answer;
     try {
-      answer = await fetch(`${base(target)}/test/setup`, {
+      answer = await send(`${base(target)}/test/setup`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ session_id, setup: {} }),
@@ -63,7 +64,7 @@ export function createTesterRouter() {
     if (body?.session_id !== session_id) {
       return res.status(500).json({ message: `System setup returned session_id ${JSON.stringify(body?.session_id)} instead of ${session_id}.`, source: 'system' });
     }
-    sessions.set(session_id, { target_url: target, own: isOwnSystem(target, req), state: 'ready', report: null });
+    sessions.set(session_id, { target_url: target, send, own: isOwnSystem(target, req), state: 'ready', report: null });
     return res.status(201).json({ session_id });
   });
 
@@ -76,7 +77,7 @@ export function createTesterRouter() {
 
     s.state = 'running';
     const results = [];
-    const ctx = { sessionId: id, own: s.own };
+    const ctx = { sessionId: id, own: s.own, send: s.send };
     let current = null;
     try {
       for (const c of cases) {
@@ -143,7 +144,7 @@ async function buildReport(session_id, s, results) {
 
   let code = { covered: null, total: null, basis: 'Source lines; the target did not report code coverage.' };
   try {
-    const r = await fetch(`${base(s.target_url)}/test/report?session_id=${encodeURIComponent(session_id)}`, { redirect: 'manual', signal: AbortSignal.timeout(REPORT_TIMEOUT_MS) });
+    const r = await s.send(`${base(s.target_url)}/test/report?session_id=${encodeURIComponent(session_id)}`, { redirect: 'manual', signal: AbortSignal.timeout(REPORT_TIMEOUT_MS) });
     if (r.ok) {
       const reported = (await r.json())?.coverage?.code;
       code = wellFormed(reported)

@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFString } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFNumber, PDFString } from 'pdf-lib';
 import { analyze, DependencyUnavailableError, EvaluationFailedError, NO_VIOLATIONS, UnprocessableFileError } from '../src/analyzer.js';
 import { contrastRatio, parseColor, requiredRatio } from '../src/checks/contrast.js';
 import { MAX_HTML_DEPTH, MAX_HTML_ELEMENTS, scanHtml, shrinkLongRuns } from '../src/checks/html.js';
@@ -322,4 +322,145 @@ test('injected faults and unexpected rule failures never return partial results'
     (e) => e instanceof EvaluationFailedError && /Simulated rule crash/.test(e.message));
   // Without a fault the same file evaluates normally.
   assert.deepEqual(criteria(await run(HTML, data)), ['1.1.1']);
+});
+
+// ---------- Phase 6: colors from variables, styles and PDF drawing instructions (REQ-04) ----------
+
+const contrastOf = (r) => r.issues.filter((i) => i.wcag_criterion === '1.4.3');
+
+test('HTML: CSS variables are inherited, overridden, case-sensitive and fall back', async () => {
+  const style = '<style>:root { --ink: #999; --Ink: #111; --alias: var(--ink); } .dark { --ink: #222; --alias: var(--ink); }</style>';
+  const failing = async (body) => contrastOf(await run(HTML, page(`<h1>T</h1>${body}`, { style }))).length;
+  assert.equal(await failing('<p style="color:var(--ink)">x</p>'), 1);
+  assert.equal(await failing('<p style="color:var(--Ink)">x</p>'), 0);
+  assert.equal(await failing('<p style="color:var(--alias)">x</p>'), 1);
+  assert.equal(await failing('<div class="dark"><p style="color:var(--alias)">x</p></div>'), 0);
+  assert.equal(await failing('<p style="color:var(--none, var(--ink))">x</p>'), 1);
+  assert.equal(await failing('<p style="--c:0 0% 70%;color:hsl(var(--c))">x</p>'), 1);
+});
+
+test('HTML: undefined and circular variables are named as undetermined, never guessed', async () => {
+  const style = '<style>:root { --a: var(--b); --b: var(--a); }</style>';
+  const r = await run(HTML, page('<h1>T</h1><p style="color:var(--a)">x</p><p style="color:var(--nope)">y</p>', { style }));
+  assert.deepEqual(r.issues, []);
+  assert.ok(r.message.startsWith(NO_VIOLATIONS));
+  assert.match(r.message, /2 text element\(s\) could not be determined/);
+});
+
+test('HTML: text in a solid panel on top of an image is checked', async () => {
+  const r = await run(HTML, page('<h1>T</h1><div style="background-image:url(x.png)"><p style="background:#fff;color:#bbb">faint</p></div>'));
+  assert.deepEqual(criteria(r), ['1.4.3']);
+});
+
+test('HTML: linked stylesheets are named in the message and never downloaded', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('an upload must not cause a request'); };
+  try {
+    const r = await run(HTML, '<!doctype html><html lang="en"><head><title>T</title><link rel="stylesheet" href="http://169.254.169.254/a.css"></head><body><h1>T</h1></body></html>');
+    assert.deepEqual(r.issues, []);
+    assert.match(r.message, /without 1 linked stylesheet/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+async function docxWith(body, styles) {
+  const { strToU8, zipSync } = await import('fflate');
+  return Buffer.from(zipSync({
+    'word/document.xml': strToU8(`<w:document><w:body>${body}</w:body></w:document>`),
+    'word/styles.xml': strToU8(`<w:styles><w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US"/></w:rPr></w:rPrDefault></w:docDefaults>${styles}</w:styles>`),
+    'docProps/core.xml': strToU8('<dc:title>T</dc:title>'),
+  }));
+}
+
+test('Word: style colors follow basedOn, character styles and direct formatting', async () => {
+  const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="Faint"><w:name w:val="Faint"/><w:rPr><w:color w:val="BBBBBB"/></w:rPr></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="Child"><w:name w:val="Child"/><w:basedOn w:val="Faint"/></w:style>'
+    + '<w:style w:type="character" w:styleId="Dark"><w:name w:val="Dark"/><w:rPr><w:color w:val="222222"/></w:rPr></w:style>';
+  const failing = async (pStyle, rPr = '') => contrastOf(await run(DOCX, await docxWith(p('text', { style: pStyle, rPr }), styles))).length;
+  assert.equal(await failing('Child'), 1);
+  assert.equal(await failing('Child', '<w:rStyle w:val="Dark"/>'), 0);
+  assert.equal(await failing('Child', '<w:color w:val="auto"/>'), 0);
+  assert.equal(await failing('Normal', '<w:rPrChange><w:rPr><w:color w:val="BBBBBB"/></w:rPr></w:rPrChange>'), 0, 'old tracked formatting is ignored');
+});
+
+test('Word: white text is judged against its cell shading, and shaded table styles are not guessed', async () => {
+  const table = (tblPr, tcPr) => `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tr><w:tc><w:tcPr>${tcPr}</w:tcPr>${p('Week', { rPr: '<w:color w:val="FFFFFF"/>' })}</w:tc></w:tr></w:tbl>`;
+  const styles = '<w:style w:type="table" w:styleId="Banded"><w:name w:val="Banded"/><w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:fill="1F3864"/></w:tcPr></w:tblStylePr></w:style>';
+  assert.equal(contrastOf(await run(DOCX, await docxWith(table('', '<w:shd w:val="clear" w:fill="1F3864"/>'), styles))).length, 0);
+  assert.equal(contrastOf(await run(DOCX, await docxWith(table('', ''), styles))).length, 1);
+  const banded = await run(DOCX, await docxWith(table('<w:tblStyle w:val="Banded"/>', ''), styles));
+  assert.equal(contrastOf(banded).length, 0);
+  assert.match(banded.message, /could not be determined/);
+});
+
+// Builds a one-page PDF around the given drawing instructions.
+async function drawn(content, { compress = false, filter } = {}) {
+  const doc = await PDFDocument.create();
+  const pdfPage = doc.addPage([600, 800]);
+  const font = doc.context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica' });
+  const state = doc.context.obj({ ca: PDFNumber.of(0.5) });
+  pdfPage.node.set(PDFName.of('Resources'), doc.context.obj({ Font: { F1: font }, ExtGState: { Half: state } }));
+  const stream = compress ? doc.context.flateStream(content) : doc.context.stream(content, filter ? { Filter: filter } : {});
+  pdfPage.node.set(PDFName.of('Contents'), doc.context.register(stream));
+  return Buffer.from(await doc.save({ useObjectStreams: false }));
+}
+const say = 'BT /F1 12 Tf 100 100 Td (Hello) Tj ET';
+
+test('PDF: contrast uses the fill color, text size and whatever was painted behind the text', async () => {
+  const failing = async (content, options) => contrastOf(await run(PDF, await drawn(content, options))).length;
+  assert.equal(await failing(`0 g ${say}`), 0);
+  assert.equal(await failing(`0.7 g ${say}`), 1);
+  assert.equal(await failing(`0.7 g ${say}`, { compress: true }), 1);
+  assert.equal(await failing(`0.58 g ${say}`), 1, '3.0:1 to 4.5:1 fails at 12 pt');
+  assert.equal(await failing(`0.58 g ${say.replace('12 Tf', '18 Tf')}`), 0, '...and passes at 18 pt');
+  assert.equal(await failing(`0.58 g q 2 0 0 2 0 0 cm ${say} Q`), 0, 'scaling counts toward the size');
+  assert.equal(await failing(`0 0 0.3 rg 90 90 200 40 re f 1 g ${say}`), 0, 'white on navy');
+  assert.equal(await failing(`0 0 0.3 rg 90 90 m 290 90 l 290 130 l 90 130 l h f 1 g ${say}`), 0, 'rectangle drawn as lines');
+  assert.equal(await failing(`0 0 0.3 rg 400 400 50 50 re f 1 g ${say}`), 1, 'the navy box is elsewhere');
+  assert.equal(await failing(`q 0.7 g Q ${say}`), 0, 'Q restores the color');
+  assert.equal(await failing(`0.7 g 3 Tr ${say}`), 0, 'invisible OCR text has no contrast');
+});
+
+test('PDF: transparent text is reported as undetermined, and an unreadable page is named', async () => {
+  const half = await run(PDF, await drawn(`/Half gs 0 g ${say}`));
+  assert.equal(contrastOf(half).length, 0);
+  assert.match(half.message, /1 piece\(s\) of text could not be determined/);
+  const unread = await run(PDF, await drawn(say, { filter: 'LZWDecode' }));
+  assert.match(unread.message, /page\(s\) 1 could not be read/);
+});
+
+test('PDF: ASCII85 page content is decoded', async () => {
+  const { deflateSync } = await import('node:zlib');
+  const data = Buffer.concat([deflateSync(Buffer.from(`0.7 g ${say}`))]);
+  let encoded = '';
+  for (let i = 0; i < data.length; i += 4) {
+    const chunk = Buffer.alloc(4);
+    const n = data.copy(chunk, 0, i, i + 4);
+    let v = chunk.readUInt32BE();
+    let five = '';
+    for (let k = 0; k < 5; k++) { five = String.fromCharCode(33 + (v % 85)) + five; v = Math.floor(v / 85); }
+    encoded += five.slice(0, n + 1);
+  }
+  const doc = await run(PDF, await drawn(`${encoded}~>`, { filter: ['ASCII85Decode', 'FlateDecode'] }));
+  assert.equal(contrastOf(doc).length, 1);
+});
+
+test('PDF: a small file that unpacks past the size budget is answered quickly', async () => {
+  const bomb = await drawn(' '.repeat(60_000_000), { compress: true });
+  const started = Date.now();
+  const r = await run(PDF, bomb);
+  assert.match(r.message, /page\(s\) 1 could not be read/);
+  assert.ok(Date.now() - started < 10_000);
+});
+
+test('PDF: artifacts such as page numbers count as tagged; loose text does not', async () => {
+  const tagged = builders.coursePdf({ looseText: true });
+  const r = await run(PDF, tagged);
+  assert.deepEqual(criteria(r), ['1.3.1']);
+  assert.match(r.issues[0].location.snippet, /Bring a calculator/);
+  const asArtifact = Buffer.from(tagged.toString('latin1')
+    .replace('BT /F1 12 Tf 72 450 Td (Bring a calculator.) Tj ET', '/Artifact BMC BT /F1 9 Tf 72 45 Td (1) Tj ET EMC     '.padEnd(50)), 'latin1');
+  assert.deepEqual(criteria(await run(PDF, asArtifact)), []);
 });

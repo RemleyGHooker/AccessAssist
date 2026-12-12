@@ -9,6 +9,8 @@
 // ALLOWED_TARGET_HOSTS (comma-separated host names) limits targets to the registered pod hosts.
 
 import { lookup } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 // The deployed Team 19 system. OWN_SYSTEM_URLS (comma-separated) adds other addresses of it.
@@ -33,7 +35,18 @@ export function isPrivateAddress(address) {
 }
 
 // Returns null when the target may be used, or { status, message, source } to send back.
-export async function checkTarget(raw, { resolve = lookup } = {}) {
+export async function checkTarget(raw, options) {
+  return (await resolveTarget(raw, options)).refused ?? null;
+}
+
+// Returns { refused: { status, message, source } }, or { addresses } to pin for the whole run.
+export async function resolveTarget(raw, options) {
+  const addresses = [];
+  const refused = await inspectTarget(raw, addresses, options);
+  return refused ? { refused } : { addresses };
+}
+
+async function inspectTarget(raw, addresses, { resolve = lookup } = {}) {
   let url;
   try { url = new URL(raw); } catch { url = null; }
   if (typeof raw !== 'string' || !url || !['http:', 'https:'].includes(url.protocol) || /\s/.test(raw)) {
@@ -50,22 +63,54 @@ export async function checkTarget(raw, { resolve = lookup } = {}) {
   if (allowed.length > 0 && !allowed.includes(host)) {
     return { status: 400, message: `target_url host is not a registered pod system (${allowed.join(', ')}).`, source: 'tester' };
   }
-  if (process.env.ALLOW_PRIVATE_TARGETS === 'true') return null;
-
-  let addresses;
   if (net.isIP(host)) {
-    addresses = [host];
+    addresses.push(host);
   } else {
     try {
-      addresses = (await resolve(host, { all: true })).map((a) => a.address);
+      addresses.push(...(await resolve(host, { all: true })).map((a) => a.address));
     } catch (e) {
       return { status: 500, message: `Could not resolve the target host ${host}: ${e.code ?? e.message}`, source: 'communication' };
     }
   }
+  if (process.env.ALLOW_PRIVATE_TARGETS === 'true') return null;
   if (addresses.length === 0 || addresses.some(isPrivateAddress)) {
     return { status: 400, message: 'target_url must point to a public pod system, not a private, loopback or internal address.', source: 'tester' };
   }
   return null;
+}
+
+// A fetch that only ever connects to the addresses checked at setup (Phase 6, closes the rest of
+// LIM-07). The host name is not looked up again, so a DNS answer that changes during a run cannot
+// lead the tester to an internal address. Certificates are still checked against the host name,
+// and redirects are never followed.
+export function pinnedFetch(addresses) {
+  const pinned = addresses.map((address) => ({ address, family: net.isIP(address) }));
+  const pinnedLookup = (_host, options, callback) =>
+    (options.all ? callback(null, pinned) : callback(null, pinned[0].address, pinned[0].family));
+  return async function fetchPinned(url, { method = 'GET', headers, body, signal } = {}) {
+    const target = new URL(url);
+    const request = new Request(target, { method, headers, body }); // encodes forms exactly as fetch does
+    const payload = body === undefined ? null : Buffer.from(await request.arrayBuffer());
+    const sent = Object.fromEntries(request.headers);
+    if (payload) sent['content-length'] = payload.length;
+    const failed = (cause) => (signal?.aborted ? signal.reason : new TypeError('fetch failed', { cause }));
+    return new Promise((resolve, reject) => {
+      const client = target.protocol === 'https:' ? https : http;
+      const req = client.request(target, { method, headers: sent, lookup: pinnedLookup, agent: false, signal }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('error', (e) => reject(failed(e)));
+        res.on('end', () => {
+          const received = new Headers();
+          for (let i = 0; i < res.rawHeaders.length; i += 2) received.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
+          const empty = [204, 205, 304].includes(res.statusCode);
+          resolve(new Response(empty ? null : Buffer.concat(chunks), { status: res.statusCode, headers: received }));
+        });
+      });
+      req.on('error', (e) => reject(failed(e)));
+      req.end(payload ?? undefined);
+    });
+  };
 }
 
 function normalize(base) {

@@ -1,6 +1,6 @@
 // Color parsing and the WCAG 2.1 contrast ratio (SC 1.4.3, "relative luminance" definition).
-// Colors we cannot read with certainty (unknown names, transparency, CSS variables) return null,
-// and the caller skips that element rather than guessing.
+// Colors we cannot read with certainty (unknown names, transparency) return null, and the caller
+// skips that element rather than guessing. CSS variables are substituted before this point (html.js).
 
 const NAMED = {
   black: '000000', white: 'ffffff', red: 'ff0000', green: '008000', blue: '0000ff', yellow: 'ffff00',
@@ -38,7 +38,18 @@ export function parseColor(value) {
     const rgb = [m[1], m[2], m[3]].map(Number);
     return rgb.every((c) => c <= 255) ? rgb : null;
   }
+  m = v.match(/^hsla?\(\s*([\d.]+)(?:deg)?\s*[, ]\s*([\d.]+)%\s*[, ]\s*([\d.]+)%\s*(?:[,/]\s*(?:1|1\.0+|100%)\s*)?\)$/);
+  if (m) return hslToRgb(Number(m[1]) % 360, Math.min(100, Number(m[2])) / 100, Math.min(100, Number(m[3])) / 100);
   return null;
+}
+
+// CSS Color 4, section 7.1.
+function hslToRgb(h, s, l) {
+  const a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map((n) => {
+    const k = (n + h / 30) % 12;
+    return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255);
+  });
 }
 
 // Word stores colors as 6 hex digits ("FF0000") or "auto".

@@ -55,8 +55,12 @@ const IMAGE = stream('/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSp
 const FONT = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
 
 // A one-page PDF with a heading, a paragraph and an image. Options switch single accessibility features off.
-function coursePdf({ tagged = true, figureAlt = 'Bar chart of weekly attendance', lang = 'en-US', title = 'ECE 101 Week 1 Handout', text = true } = {}) {
-  const content = (text ? 'BT /F1 18 Tf 72 720 Td (Week 1) Tj ET BT /F1 12 Tf 72 690 Td (Read chapter 1.) Tj ET ' : '') + 'q 200 0 0 100 72 500 cm /Im1 Do Q';
+// Tagged pages mark each piece of content with the MCID its structure element names, as real tagged PDFs do.
+function coursePdf({ tagged = true, textColor = '0 g', looseText = false, figureAlt = 'Bar chart of weekly attendance', lang = 'en-US', title = 'ECE 101 Week 1 Handout', text = true } = {}) {
+  const mark = (tag, mcid, ops) => (tagged ? `/${tag} << /MCID ${mcid} >> BDC ${ops} EMC ` : `${ops} `);
+  const content = (text ? mark('H1', 0, 'BT /F1 18 Tf 72 720 Td (Week 1) Tj ET') + mark('P', 1, `${textColor} BT /F1 12 Tf 72 690 Td (Read chapter 1.) Tj ET 0 g`) : '')
+    + mark('Figure', 2, 'q 200 0 0 100 72 500 cm /Im1 Do Q')
+    + (looseText ? 'BT /F1 12 Tf 72 450 Td (Bring a calculator.) Tj ET' : '');
   const resources = text ? '<< /Font << /F1 5 0 R >> /XObject << /Im1 6 0 R >> >>' : '<< /XObject << /Im1 6 0 R >> >>';
   const catalog = ['/Type /Catalog /Pages 2 0 R'];
   if (tagged) catalog.push('/MarkInfo << /Marked true >> /StructTreeRoot 7 0 R');
@@ -85,18 +89,18 @@ const DRAWING_NS = 'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/w
 
 const imageRun = (descr) => `<w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="914400"/><wp:docPr id="1" name="Picture 1"${descr ? ` descr="${descr}"` : ''}/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="chart.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId9"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 
-function courseDocx({ imageAlt = 'Bar chart of weekly attendance', title = 'ECE 101 Syllabus', lang = 'en-US', headerRow = true } = {}) {
+function courseDocx({ noteColor = null, imageAlt = 'Bar chart of weekly attendance', title = 'ECE 101 Syllabus', lang = 'en-US', headerRow = true } = {}) {
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document ${W} ${DRAWING_NS}><w:body>
 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>ECE 101 Syllabus</w:t></w:r></w:p>
-<w:p><w:r><w:t>Office hours are on Mondays.</w:t></w:r></w:p>
+<w:p>${noteColor ? '<w:pPr><w:pStyle w:val="Note"/></w:pPr>' : ''}<w:r><w:t>Office hours are on Mondays.</w:t></w:r></w:p>
 <w:p>${imageRun(imageAlt)}</w:p>
 <w:tbl><w:tr>${headerRow ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}<w:tc><w:p><w:r><w:t>Week</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Topic</w:t></w:r></w:p></w:tc></w:tr>
 <w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Introduction</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
 <w:sectPr/></w:body></w:document>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/>${lang ? `<w:lang w:val="${lang}"/>` : ''}</w:rPr></w:rPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>`;
+<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${noteColor ? `<w:style w:type="paragraph" w:styleId="Note"><w:name w:val="Note"/><w:rPr><w:color w:val="${noteColor}"/></w:rPr></w:style>` : ''}</w:styles>`;
   const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">${title ? `<dc:title>${title}</dc:title>` : ''}</cp:coreProperties>`;
   const files = {
@@ -164,6 +168,15 @@ export const fixtures = {
   // Phase 5 (REQ-09, REQ-10, REQ-12)
   elementHeavyHtml: { name: 'many-elements.html', type: 'text/html', data: elementHeavyHtml(10 * MB) },
   deeplyNestedHtml: { name: 'deep.html', type: 'text/html', data: deeplyNestedHtml(20_000) },
+
+  // Phase 6 (REQ-04: the gaps left in LIM-02)
+  cssVariableHtml: {
+    name: 'variables.html', type: 'text/html', data: Buffer.from(html('<h1>Lab rules</h1>\n<p class="note">Wear goggles.</p>\n<p>Tie back long hair.</p>', ' lang="en"', '<title>Lab rules</title>',
+      '<style>:root { --muted: #999999; --body: #222222; } p { color: var(--body); } .note { color: var(--muted); }</style>')),
+  },
+  lowContrastPdf: { name: 'handout-contrast.pdf', type: 'application/pdf', data: coursePdf({ textColor: '0.7 g' }) },
+  untaggedTextPdf: { name: 'handout-loose-text.pdf', type: 'application/pdf', data: coursePdf({ looseText: true }) },
+  styleContrastDocx: { name: 'syllabus-style.docx', type: DOCX_TYPE, data: courseDocx({ noteColor: 'A6A6A6' }) },
 };
 
 // Exposed for unit tests that need variants.

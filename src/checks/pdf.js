@@ -1,8 +1,11 @@
 // Rule-based WCAG 2.1 checks for PDF documents (REQ-04 to REQ-07), following the W3C PDF
 // techniques (PDF1 alt text, PDF6/PDF9 tagged structure, PDF16 language, PDF18 title).
-// pdf-lib reads the document structure; no page content is rendered or sent anywhere.
+// pdf-lib reads the document structure and pdf-content.js the drawing instructions; nothing is
+// rendered or sent anywhere.
 
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef, PDFStream, PDFString } from 'pdf-lib';
+import { contrastRatio, requiredRatio, toHex } from './contrast.js';
+import { readPdfText } from './pdf-content.js';
 
 export class UnreadablePdfError extends Error {}
 
@@ -138,6 +141,20 @@ function pageContent(ctx) {
   return ctx.contentCache;
 }
 
+function pageTexts(ctx) {
+  if (!ctx.textCache) {
+    ctx.textCache = readPdfText(ctx, (node) => inherited(node, 'Resources'));
+    const { skippedPages } = ctx.textCache;
+    if (skippedPages.length > 0) ctx.notes.push(`The text on page(s) ${listPages(skippedPages)} could not be read, so its contrast and tagging were not checked.`);
+  }
+  return ctx.textCache.pages;
+}
+
+const snippetOf = (texts) => {
+  const s = texts.slice(0, 80).map((t) => t.text ?? '').join('').replace(/\s+/g, ' ').trim();
+  return s.length > 60 ? `${s.slice(0, 59)}…` : s;
+};
+
 const listPages = (pages) => (pages.length > 10 ? `${pages.slice(0, 10).join(', ')} and ${pages.length - 10} more` : pages.join(', '));
 
 // ---------- 1.1.1 Non-text Content ----------
@@ -186,6 +203,43 @@ function checkTagging(ctx) {
       `Table${el.page ? ` on page ${el.page}` : ''} has no header cells (TH tags), so screen readers cannot announce which row or column a cell belongs to.`,
       'Mark the header row or column cells with TH tags (in Acrobat: Table Editor > Table Cell Properties > Header cell), or mark the table as an artifact if it is only for layout.'));
   }
+  // Text drawn outside every tag is skipped by screen readers or read out of order (PDF/UA-1, 7.1).
+  for (const { page, texts } of pageTexts(ctx)) {
+    const loose = texts.filter((t) => !t.tagged && t.text?.trim());
+    if (loose.length === 0) continue;
+    const snippet = snippetOf(loose);
+    out.push(issue(pageLocation(page, snippet && `"${snippet}"`), 'serious',
+      `Text on page ${page} is not part of the tag structure, so screen readers may skip it or read it in the wrong order.`,
+      'In Acrobat, open the Reading Order tool, select the text and give it a tag (for example Text/Paragraph), then check its position in the Tags panel. Mark it as an artifact only if it is decoration such as a page number.'));
+  }
+  return out;
+}
+
+// ---------- 1.4.3 Contrast (Minimum) ----------
+
+function checkContrast(ctx) {
+  const out = [];
+  let undetermined = 0;
+  for (const { page, texts } of pageTexts(ctx)) {
+    const failing = new Map(); // one issue per color pair and page, however many pieces the text is drawn in
+    for (const t of texts) {
+      if (!t.visible) continue;
+      if (!t.color || !t.background) { undetermined++; continue; }
+      const needed = requiredRatio(t.sizePt * (4 / 3), t.bold);
+      const ratio = contrastRatio(t.color, t.background);
+      if (ratio + 1e-9 >= needed) continue;
+      const key = `${toHex(t.color)}/${toHex(t.background)}/${needed}`;
+      if (!failing.has(key)) failing.set(key, { t, ratio, needed, texts: [] });
+      failing.get(key).texts.push(t);
+    }
+    for (const f of failing.values()) {
+      const snippet = snippetOf(f.texts);
+      out.push(issue(pageLocation(page, snippet && `"${snippet}"`), 'serious',
+        `Text color ${toHex(f.t.color)} on background ${toHex(f.t.background)} on page ${page} has a contrast ratio of ${Math.floor(f.ratio * 100) / 100}:1, below the ${f.needed}:1 minimum, so it is hard to read for people with low vision.`,
+        `In the source document, darken the text or lighten the background until the contrast ratio is at least ${f.needed}:1, then export the PDF again (in Acrobat: Edit PDF, select the text, and change its color).`));
+    }
+  }
+  if (undetermined > 0) ctx.notes.push(`Contrast (1.4.3) of ${undetermined} piece(s) of text could not be determined (image, pattern, transparency, spot or CMYK color behind or in the text); check them by eye.`);
   return out;
 }
 
@@ -264,6 +318,7 @@ function checkFormFields(ctx) {
 export const pdfRules = [
   { criterion: '1.1.1', run: checkFigures },
   { criterion: '1.3.1', run: checkTagging },
+  { criterion: '1.4.3', run: checkContrast },
   { criterion: '1.4.5', run: checkScanned },
   { criterion: '2.4.2', run: checkTitle },
   { criterion: '3.1.1', run: checkLanguage },

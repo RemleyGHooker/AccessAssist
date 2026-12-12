@@ -1,8 +1,8 @@
-# Team 19 design requirements (Phase 5)
+# Team 19 design requirements (Phase 6)
 
 <!-- Generated from src/design.js by `npm run design:doc`. Do not edit by hand; CI fails if this file is out of date. -->
 
-**Design version:** Team 19 design v5.0 (Phase 5: Figure 1 request workflow and state model, Figure 2 architecture).
+**Design version:** Team 19 design v6.0 (Phase 5 Figure 1 request workflow and state model and Figure 2 architecture, plus the Phase 6 format checks).
 
 Each design requirement is one element of our design models. When our tester runs against our own system, `coverage.model` in its report counts how many of these were evaluated by at least one executed test (pass or fail). Tests are defined in [`src/cases.js`](../src/cases.js). Requirements with no tests in the suite are listed honestly and counted as not covered.
 
@@ -24,3 +24,4 @@ Each design requirement is one element of our design models. When our tester run
 | DR-14 | Figure 2, in-memory upload handling | Uploads live in memory for one request only, and answers are marked Cache-Control: no-store so no copy is kept downstream. | REQ-10 | T-32 |
 | DR-15 | Figure 2, test interface and live coverage | System /test/report returns well-formed code coverage for the tester's session without running project operations. | course testing interface | T-33 |
 | DR-16 | Figure 2, system router (health and formats) | GET /health answers {"status":"ok"} and GET /formats publishes the accepted types and a limit of at least 10 MB. | REQ-02, REQ-13 | T-03, T-12 |
+| DR-17 | Figure 1, Running WCAG rules (Phase 6 format checks) | Contrast is read from CSS variables, Word styles and PDF drawing instructions as well as direct formatting, and PDF text outside the tag structure is reported; what cannot be determined is named in the message, not guessed. | REQ-04, REQ-05 | T-35, T-36, T-37, T-38 |

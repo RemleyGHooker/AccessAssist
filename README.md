@@ -2,13 +2,21 @@
 
 AccessAssist checks course documents against the ADA Title II web rule, which requires public universities' online content and documents to meet WCAG 2.1 Level AA (28 CFR §35.200). Professors upload a file and get back each accessibility problem, the WCAG rule it breaks, and how to fix it.
 
-**Phase 5 status:** reliability hardening (REQ-09, REQ-10, REQ-12) on top of the Phase 4 evaluation engine (REQ-04 to REQ-08) and the Phase 3 intake layer (REQ-01, 02, 03, 11, 13). HTML, PDF and Word files are checked against a bounded set of eight WCAG 2.1 criteria; every issue names its criterion, location, severity and a fix, and a clean file gets an explicit no-violations message. New in Phase 5:
+**Phase 6 status:** the format gaps left in REQ-04 are closed as far as a single uploaded file allows, and the open limitations from Phase 5 are fixed or narrowed:
+
+- **Contrast is read from more places (REQ-04, LIM-02).** HTML CSS variables and `hsl()` colors, Word colors set by styles and judged against cell shading, and PDF text, whose color, size and background are read from the page's drawing instructions ([`src/checks/pdf-content.js`](src/checks/pdf-content.js)).
+- **PDF text outside the tag structure is reported (1.3.1).** Screen readers skip such text or read it out of order.
+- **Nothing is skipped silently.** When part of a file could not be checked (a linked stylesheet, text over an image, an unreadable PDF page), `message` says so.
+- **The tester stays on the addresses it checked (LIM-07)**, CI uses current GitHub Actions (LIM-08), and uploads use multer 2 with no known vulnerabilities in production dependencies (LIM-09).
+- **Evidence tools.** `npm run review:fixes` writes the sheet for the human review of fix quality (AC-06), and `npm run measure:latency` measures the 95th-percentile time for 10 MB files (REQ-12).
+
+**Phase 5:** reliability hardening (REQ-09, REQ-10, REQ-12) on top of the Phase 4 evaluation engine (REQ-04 to REQ-08) and the Phase 3 intake layer (REQ-01, 02, 03, 11, 13). HTML, PDF and Word files are checked against a bounded set of eight WCAG 2.1 criteria; every issue names its criterion, location, severity and a fix, and a clean file gets an explicit no-violations message. Added in Phase 5:
 
 - **Failures never leak partial results (REQ-09).** Any failure during evaluation, including a rule crashing after other rules already found issues, answers `503 PROCESSING_UNAVAILABLE` with no issues and logs the stack trace. A guarded fault-injection switch makes this testable on the deployed service (T-16, T-29), not only in CI.
 - **Every file of 10 MB or less is answered, fast (REQ-12, LIM-04).** A streaming pre-scan refuses HTML pages over 150,000 elements or nested over 1,000 levels with `422` and the reason, instead of exhausting memory (a 10 MB page of 1.3 million elements needed ~1.9 GB) or overflowing the stack (a 200 KB page nested 20,000 deep crashed). It is answered in under a second.
 - **No retention (REQ-10).** Every system response carries `Cache-Control: no-store`; uploads stay in memory for one request, and a test checks that no temporary files appear.
 - **Safer tester (LIM-07).** `target_url` must resolve to public addresses only; credentials, queries and redirects to other hosts are refused.
-- **Model coverage.** When our tester tests our own system, its report adds `coverage.model`: how many of the 16 Team 19 design requirements in [`docs/design-requirements.md`](docs/design-requirements.md) the suite evaluated. Cross-team reports omit it.
+- **Model coverage.** When our tester tests our own system, its report adds `coverage.model`: how many of the 17 Team 19 design requirements in [`docs/design-requirements.md`](docs/design-requirements.md) the suite evaluated. Cross-team reports omit it.
 
 Optional Groq rewording of fixes is built in and off until a key is configured.
 
@@ -19,15 +27,15 @@ Detection and the WCAG mapping are deterministic rules ([`src/checks/`](src/chec
 | WCAG 2.1 | Level | HTML | PDF | Word (.docx) |
 | --- | --- | --- | --- | --- |
 | 1.1.1 Non-text Content | A | `img` without alt (or a file name / generic word as alt), image buttons, image-map areas, `svg role="img"` | Figure tags without `/Alt`; images in an untagged PDF | Pictures, charts, SmartArt without alt text (decorative ones skipped) |
-| 1.3.1 Info and Relationships | A | Skipped heading levels; data tables with no header cells | Untagged PDF; tables with no `TH` | Skipped heading levels; bold/large text used instead of Heading styles; tables with no header row |
-| 1.4.3 Contrast (Minimum) | AA | Text below 4.5:1 (3:1 for large text), from inline styles and `<style>` rules | — | Font colors below 4.5:1 against page, shading or highlight |
+| 1.3.1 Info and Relationships | A | Skipped heading levels; data tables with no header cells | Untagged PDF; tables with no `TH`; text outside the tag structure | Skipped heading levels; bold/large text used instead of Heading styles; tables with no header row |
+| 1.4.3 Contrast (Minimum) | AA | Text below 4.5:1 (3:1 for large text), from inline styles, `<style>` rules and CSS variables | Text below the same limits, against the color painted behind it | Font colors from direct formatting or styles, against page, cell, shading or highlight |
 | 1.4.5 Images of Text | AA | — | Pages with images but no real text (scans) | — |
 | 2.4.2 Page Titled | A | Missing or empty `<title>` | No title, or title not shown (`DisplayDocTitle`) | No Title property |
 | 2.4.4 Link Purpose | A | Links with no text, or "click here"-style text | — | Same as HTML |
 | 3.1.1 Language of Page | A | Missing or invalid `lang` | Missing or invalid `/Lang` | No default proofing language |
 | 4.1.2 Name, Role, Value | A | Unlabeled form fields, unnamed buttons, untitled iframes | Form fields with no tooltip (`/TU`) | — |
 
-Colors the checker cannot know for sure (CSS variables, transparency, background images) are skipped, not guessed. Locations are `{selector, line, snippet}` for HTML, `{page, snippet}` for PDF, and `{snippet}` naming the paragraph for Word.
+Colors the checker cannot know for sure (transparency, images, gradients, CMYK or spot colors) are skipped, not guessed, and `message` says how many pieces of text that affected. Locations are `{selector, line, snippet}` for HTML, `{page, snippet}` for PDF, and `{snippet}` naming the paragraph for Word.
 
 **AI-written fixes (optional).** If `GROQ_API_KEY` is set (Cloud Run: mount it from Secret Manager), each issue's `suggested_fix` is reworded by Groq (`GROQ_MODEL`, default `llama-3.1-8b-instant`, temperature 0, 8 s timeout). Only the criterion, the rule's description and fix, and the short location snippet are sent, never the file. Groq cannot add, remove or re-map issues; if it fails or answers badly, the rule-written fix is kept, so the evaluation is still complete.
 
@@ -68,6 +76,8 @@ npm start                 # http://localhost:8080/system and /tester
 npm test                  # full suite against a fresh local server
 BASE_URL=https://<service>.run.app/system npm run test:remote   # same suite against a live system
 OWN_SYSTEM=true BASE_URL=https://accessassist-git-365255122806.europe-west1.run.app/system npm run test:remote   # ours, incl. Team 19 design checks
+npm run measure:latency   # p95 time for 10 MB files, local or BASE_URL=<our system>
+npm run review:fixes      # write docs/fix-quality-review.md for the AC-06 human review
 npm run design:doc        # regenerate docs/design-requirements.md after editing src/design.js
 ```
 
@@ -118,10 +128,14 @@ One suite, [`src/cases.js`](src/cases.js), drives both CI (`npm test`) and the d
 | T-32 | Results and errors carry `Cache-Control: no-store` (own system) | AC-10 |
 | T-33 | System `/test/report` returns well-formed code coverage for the tester's session | test interface |
 | T-34 | `checks_run` lists exactly the HTML criteria run at A and AA; every issue is under one of them (own system) | AC-04, AC-05 |
+| T-35 | Low contrast through a CSS variable reported under 1.4.3 (own system) | AC-04, AC-05 |
+| T-36 | Low-contrast PDF text reported under 1.4.3 (own system) | AC-04, AC-05 |
+| T-37 | PDF text outside the tag structure reported under 1.3.1 (own system) | AC-04, AC-05 |
+| T-38 | Low contrast set by a Word style reported under 1.4.3 (own system) | AC-04, AC-05 |
 
-Tests marked *own system* check a Team 19 design requirement through a Team 19 extension (fault injection, `checks_run`, `no-store`). They run whenever the target is our own system (locally, in CI, on the deployed service) and are skipped, never failed, for other teams' systems.
+Tests marked *own system* check a Team 19 design requirement through a Team 19 extension (fault injection, `checks_run`, `no-store`). T-35 to T-38 are included because the pod contract does not say that every team must read colors from these places. They run whenever the target is our own system (locally, in CI, on the deployed service) and are skipped, never failed, for other teams' systems.
 
-Fixtures that should produce specific criteria are checked for *exactly* those criteria, so both missed violations and false positives fail. [`test/analyzer.test.js`](test/analyzer.test.js) adds unit tests for each rule (contrast math, decorative images, RoleMap figures, Word highlights, Groq fallback, and so on). The fix wording itself (AC-06 quality) still needs human review against the pod rubric.
+Fixtures that should produce specific criteria are checked for *exactly* those criteria, so both missed violations and false positives fail. [`test/analyzer.test.js`](test/analyzer.test.js) adds unit tests for each rule (contrast math, decorative images, RoleMap figures, Word highlights, Groq fallback, and so on). The fix wording itself (AC-06 quality) still needs human review against the pod rubric; [`docs/fix-quality-review.md`](docs/fix-quality-review.md) is the sheet for it and is not filled in yet.
 
 **Coverage in the tester's report.**
 
@@ -130,15 +144,15 @@ Fixtures that should produce specific criteria are checked for *exactly* those c
 | `code` | Copied from the target's `GET /test/report` (checked for well-formed counts) | Always |
 | `component` | Pod components (`health`, `formats`, `validation`, `analyze`, `test-interface`) exercised by an executed test | Always |
 | `system` | Pod acceptance criteria AC-01 to AC-13 evaluated by an executed test | Always |
-| `model` | Team 19 design requirements DR-01 to DR-16 evaluated by an executed test; `basis` names the design version and links the [mapping](docs/design-requirements.md) | Only when the target is our own system |
+| `model` | Team 19 design requirements DR-01 to DR-17 evaluated by an executed test; `basis` names the design version and links the [mapping](docs/design-requirements.md) | Only when the target is our own system |
 
-"Our own system" means the target is the deployed Team 19 system, any address in `OWN_SYSTEM_URLS`, or `/system` on the same origin that reached the tester. DR-11 (Groq fallback) is covered only by CI unit tests because Groq is off in deployment, so a full own-system run reports 15/16. `src/design.js` is the single source; `test/design.test.js` fails if the generated doc is stale or a requirement names a test that doesn't exist.
+"Our own system" means the target is the deployed Team 19 system, any address in `OWN_SYSTEM_URLS`, or `/system` on the same origin that reached the tester. DR-11 (Groq fallback) is covered only by CI unit tests because Groq is off in deployment, so a full own-system run reports 16/17. `src/design.js` is the single source; `test/design.test.js` fails if the generated doc is stale or a requirement names a test that doesn't exist.
 
 **Live code coverage.** `GET /system/test/report` counts executable lines of the system's project code (not the test interface or the tester) run by project requests since that session's `POST /system/test/setup`. Reading the report doesn't change it, later requests can raise it, and a new session starts from zero. Sessions that overlap in time see each other's requests, because V8 counts per process. It is off when c8 is measuring (CI) or when `LIVE_COVERAGE=off`.
 
 **Tester error handling.** A target that answers HTTP 5xx where the contract defines no such answer is recorded as `error` with source `system` (not `fail`), and malformed JSON sent to the tester is labeled source `tester`. System setup must answer 201 with the same `session_id`; its errors are forwarded with the same status, message and source. If the tester aborts, the test in progress is recorded as `error` from source `tester` and the rest as `skip`.
 
-**Tester targets (LIM-07).** `target_url` must be an http(s) base URL with no credentials, query or fragment, and its host must resolve only to public addresses; loopback, private, link-local (including the cloud metadata server) and other internal ranges are refused with 400. Redirects are never followed. `ALLOW_PRIVATE_TARGETS=true` lifts the address rule for local development, and `ALLOWED_TARGET_HOSTS` can limit targets to the registered pod hosts.
+**Tester targets (LIM-07).** `target_url` must be an http(s) base URL with no credentials, query or fragment, and its host must resolve only to public addresses; loopback, private, link-local (including the cloud metadata server) and other internal ranges are refused with 400. Every request of the run then goes to the addresses checked at setup, so a later DNS change has no effect. Redirects are never followed. `ALLOW_PRIVATE_TARGETS=true` lifts the address rule for local development, and `ALLOWED_TARGET_HOSTS` can limit targets to the registered pod hosts.
 
 ## Configuration
 
@@ -170,9 +184,10 @@ Uploads are held in memory for one request and dropped once the answer is sent. 
 ## Known limitations
 
 - Checks are limited to the eight criteria above. A clean result means none of *those* problems were found, which the response states; it is not a full WCAG audit, and judgment calls (is this alt text meaningful? does this chart rely on color?) still need a person.
-- HTML contrast uses inline styles and `<style>` blocks only; linked stylesheets, CSS variables and text over images are not evaluated. PDF contrast and reading order are not checked. Word colors set through styles (not directly on text) are not checked.
+- Linked stylesheets are not evaluated: only the uploaded file is read, and fetching addresses named inside an upload would let it reach other systems through this service. Text over images, gradients and transparency is not evaluated either. `message` says when either applies; rules inside `@media` and similar blocks are ignored.
+- PDF text outside the tag structure is reported, but whether the tagged order makes sense to a reader still needs a person. PDF contrast is sampled behind the start of each piece of text. Encrypted pages, pages using other compression than Flate or ASCII85, and pages past the safety limits are listed in `message` as not read.
+- Word text boxes and tables whose style paints the cells are not evaluated for contrast, and theme colors only where Word also stores the plain color, which it normally does.
 - Word locations are paragraph numbers, not page numbers, because .docx files have no fixed pages.
 - Long runs of letters, digits or spaces in HTML (padding, base64-embedded images) are shortened before parsing, so a 10 MB file of that kind needs little memory. HTML pages over 150,000 elements or nested over 1,000 levels are refused with 422 rather than evaluated; at those limits one evaluation peaks at about 550 MB, so keep the Cloud Run service at 1 GiB or more and its concurrency modest.
 - Test sessions live in memory and reset when the service restarts.
 - Live code coverage is shared by sessions that run at the same time.
-- The tester checks a target's DNS answer at setup; it does not pin that address for the later calls of the run.

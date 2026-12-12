@@ -208,7 +208,8 @@ function parseDecls(body) {
   for (const part of body.split(';')) {
     const i = part.indexOf(':');
     if (i < 0) continue;
-    const prop = part.slice(0, i).trim().toLowerCase();
+    const name = part.slice(0, i).trim();
+    const prop = name.startsWith('--') ? name : name.toLowerCase(); // custom property names are case-sensitive
     const value = part.slice(i + 1).trim();
     if (prop && value) decls[prop] = value;
   }
@@ -235,9 +236,11 @@ function computeDeclared($) {
   };
   for (const rule of parseStylesheets($)) {
     // State-dependent selectors (:hover, ::before ...) do not describe the default rendering.
-    if (/:/.test(rule.selector)) continue;
+    // :root is the exception: it is the html element, where CSS variables are usually declared.
+    const selector = rule.selector.replace(/^:root(?![\w-])/i, 'html');
+    if (/:/.test(selector)) continue;
     let matched;
-    try { matched = $(rule.selector).get(); } catch { continue; }
+    try { matched = $(selector).get(); } catch { continue; }
     const weight = specificity(rule.selector) * 1000 + rule.order;
     for (const el of matched) for (const [p, v] of Object.entries(rule.decls)) set(el, p, v, weight);
   }
@@ -267,15 +270,67 @@ function fontSizePx(value, parentPx) {
   return keywords[v] ?? null;
 }
 
+// ---- CSS variables (Phase 6, REQ-04) ----
+// A scope holds the custom properties one element declares and inherits the rest from its parent's
+// scope. Values are substituted once per scope and remembered, so chains of variables stay cheap.
+// null means the value cannot be known (undefined variable, cycle, or an unreasonably long chain).
+const MAX_VAR_CHAIN = 50;
+const MAX_VAR_LENGTH = 2_000;
+
+function scopeFor(props, parentScope) {
+  const own = props ? Object.keys(props).filter((p) => p.startsWith('--')) : [];
+  if (own.length === 0) return parentScope;
+  return { parent: parentScope, raw: new Map(own.map((p) => [p, props[p].value])), done: new Map() };
+}
+
+function variable(scope, name, chain) {
+  let s = scope;
+  while (s && !s.raw.has(name)) s = s.parent;
+  if (!s) return null;
+  if (!s.done.has(name)) {
+    s.done.set(name, null); // a variable that refers back to itself is invalid
+    s.done.set(name, substitute(s.raw.get(name), s, chain + 1));
+  }
+  return s.done.get(name);
+}
+
+function substitute(value, scope, chain = 0) {
+  if (!/var\(/i.test(value)) return value;
+  if (chain > MAX_VAR_CHAIN || value.length > MAX_VAR_LENGTH) return null;
+  let out = '';
+  let rest = value;
+  for (let at = rest.search(/var\(/i); at >= 0; at = rest.search(/var\(/i)) {
+    let depth = 1;
+    let end = at + 4;
+    for (; end < rest.length && depth > 0; end++) depth += rest[end] === '(' ? 1 : rest[end] === ')' ? -1 : 0;
+    if (depth > 0) return null;
+    const inner = rest.slice(at + 4, end - 1);
+    const comma = inner.indexOf(',');
+    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    const known = variable(scope, name, chain) ?? (comma < 0 ? null : substitute(inner.slice(comma + 1).trim(), scope, chain + 1));
+    if (known === null) return null;
+    out += rest.slice(0, at) + known;
+    if (out.length > MAX_VAR_LENGTH) return null;
+    rest = rest.slice(end);
+  }
+  return out + rest;
+}
+
+const UNKNOWN = '(unknown)'; // parses as no color, so the element is skipped
+
 function makeStyleResolver(declared) {
   const cache = new Map();
-  const prop = (el, name) => declared.get(el)?.[name]?.value;
 
   function resolve(el) {
-    if (!el || el.type !== 'tag') return { color: [0, 0, 0], background: [255, 255, 255], fontPx: 16, bold: false, hidden: false, unknown: false };
+    if (!el || el.type !== 'tag') return { color: [0, 0, 0], background: [255, 255, 255], fontPx: 16, bold: false, hidden: false, unknownColor: false, unknownBackground: false, translucent: false, scope: null };
     if (cache.has(el)) return cache.get(el);
     const parent = resolve(el.parent);
-    const s = { ...parent };
+    const props = declared.get(el);
+    const s = { ...parent, scope: scopeFor(props, parent.scope) };
+    const prop = (_el, name) => {
+      const value = props?.[name]?.value;
+      return value === undefined ? undefined : substitute(value, s.scope) ?? UNKNOWN;
+    };
 
     const display = prop(el, 'display');
     const visibility = prop(el, 'visibility');
@@ -284,22 +339,24 @@ function makeStyleResolver(declared) {
     const color = prop(el, 'color');
     if (color !== undefined && !/^(inherit|unset)$/i.test(color)) {
       const c = parseColor(color);
-      if (c) s.color = c; else s.unknown = true;
+      if (c) s.color = c;
+      s.unknownColor = !c;
     } else if (el.name === 'a' && el.attribs.href !== undefined) {
       s.color = [0, 0, 238]; // browsers' default link color (#0000EE)
+      s.unknownColor = false;
     }
 
-    const bgImage = prop(el, 'background-image');
-    if (bgImage && !/^none$/i.test(bgImage)) s.unknown = true;
+    // An element's own solid background hides whatever is behind it, so text in a solid panel on
+    // top of an image is checked; text directly on an image, gradient or unknown color is not.
     const bg = prop(el, 'background-color') ?? prop(el, 'background');
     if (bg !== undefined && !/^(transparent|inherit|unset|none|initial)$/i.test(bg)) {
-      if (/url\(|gradient\(/i.test(bg)) s.unknown = true;
-      else {
-        const c = parseColor(bg);
-        if (c) s.background = c; else s.unknown = true;
-      }
+      const c = /url\(|gradient\(/i.test(bg) ? null : parseColor(bg);
+      if (c) s.background = c;
+      s.unknownBackground = !c;
     }
-    if (prop(el, 'opacity') !== undefined && Number(prop(el, 'opacity')) < 1) s.unknown = true;
+    const bgImage = prop(el, 'background-image');
+    if (bgImage && !/^none$/i.test(bgImage)) s.unknownBackground = true;
+    if (prop(el, 'opacity') !== undefined && !(Number(prop(el, 'opacity')) >= 1)) s.translucent = true;
 
     const size = prop(el, 'font-size');
     const px = size !== undefined ? fontSizePx(size, parent.fontPx ?? 16) : UA_FONT_EM[el.name] ? UA_FONT_EM[el.name] * (parent.fontPx ?? 16) : parent.fontPx;
@@ -319,13 +376,15 @@ function checkContrast(ctx) {
   const { $ } = ctx;
   const resolve = makeStyleResolver(computeDeclared($));
   const out = [];
+  let undetermined = 0;
   $('body *').each((_, el) => {
     if (SKIP_TEXT_IN.has(el.name) || hasAncestor(el, (n) => n.name === 'svg' || n.name === 'noscript' || n.name === 'template')) return;
     const ownText = (el.children ?? []).filter((n) => n.type === 'text').map((n) => n.data).join('').trim();
     if (!ownText) return;
     if (el.attribs.disabled !== undefined || el.attribs['aria-disabled'] === 'true') return; // inactive controls are exempt
     const s = resolve(el);
-    if (s.hidden || s.unknown) return;
+    if (s.hidden) return;
+    if (s.unknownColor || s.unknownBackground || s.translucent) { undetermined++; return; }
     const ratio = contrastRatio(s.color, s.background);
     const needed = requiredRatio(s.fontPx, s.bold);
     if (ratio + 1e-9 < needed) {
@@ -335,6 +394,12 @@ function checkContrast(ctx) {
         `Darken the text or lighten the background until the contrast ratio is at least ${needed}:1 (for example, use #595959 or darker text on a white background).`));
     }
   });
+  // Only the uploaded file is evaluated: fetching addresses named inside an upload would let it
+  // reach other systems through this service, so linked stylesheets are named, not downloaded.
+  const linked = $('link[rel~="stylesheet" i][href]').length
+    + $('style').get().reduce((n, el) => n + ($(el).text().match(/@import\b/gi) ?? []).length, 0);
+  if (linked > 0) ctx.notes.push(`Contrast (1.4.3) was checked without ${linked} linked stylesheet(s), because only the uploaded file is read; put the styles in a <style> element to include them.`);
+  if (undetermined > 0) ctx.notes.push(`Contrast (1.4.3) of ${undetermined} text element(s) could not be determined (image, gradient, transparency or unknown color); check them by eye.`);
   return out;
 }
 

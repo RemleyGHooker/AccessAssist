@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { createApp } from '../src/app.js';
 import { cases } from '../src/cases.js';
 import { DESIGN_MAPPING_URL, DESIGN_REQUIREMENTS } from '../src/design.js';
-import { checkTarget, isOwnSystem, isPrivateAddress } from '../src/targets.js';
+import { checkTarget, isOwnSystem, isPrivateAddress, pinnedFetch, resolveTarget } from '../src/targets.js';
 
 // Keeps request logs out of test output (src/app.js reads this per request). Set here rather
 // than in the npm script so `npm test` works the same in bash, PowerShell and cmd.
@@ -85,7 +85,7 @@ test('tester against our own system: one stored report, Team 19 design checks ru
   const { model } = report.coverage;
   assert.equal(model.total, DESIGN_REQUIREMENTS.length);
   assert.equal(model.covered, DESIGN_REQUIREMENTS.filter((d) => d.tests.length > 0).length, model.basis);
-  assert.match(model.basis, /design v5\.0/);
+  assert.match(model.basis, /design v6\.0/);
   assert.ok(model.basis.includes(DESIGN_MAPPING_URL));
   assert.equal(report.coverage.component.covered, report.coverage.component.total, 'all pod components exercised');
 
@@ -229,6 +229,29 @@ test('tester refuses private, loopback and metadata targets unless ALLOW_PRIVATE
     assert.equal((await checkTarget('https://elsewhere.example.com/system')).status, 400);
   } finally {
     delete process.env.ALLOWED_TARGET_HOSTS;
+  }
+});
+
+test('a run keeps using the address checked at setup, whatever DNS answers later (LIM-07)', async () => {
+  // The name below does not exist, so reaching the server proves no second lookup happens.
+  const send = pinnedFetch(['127.0.0.1']);
+  const at = `http://pinned.invalid:${server.address().port}/system`;
+  const health = await send(`${at}/health`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok' });
+  const form = new FormData();
+  form.append('file', new Blob([MISSING_ALT], { type: 'text/html' }), 'a.html');
+  const result = await (await send(`${at}/analyze`, { method: 'POST', body: form })).json();
+  assert.equal(result.issues[0].wcag_criterion, '1.1.1');
+  await assert.rejects(send(`${at}/health`, { signal: AbortSignal.abort() }), { name: 'AbortError' });
+  await assert.rejects(pinnedFetch(['127.0.0.1'])('http://pinned.invalid:1/'), (e) => e.cause?.code === 'ECONNREFUSED');
+
+  delete process.env.ALLOW_PRIVATE_TARGETS;
+  try {
+    const { addresses } = await resolveTarget('https://team20.example.com/system', { resolve: async () => [{ address: '34.120.1.1', family: 4 }] });
+    assert.deepEqual(addresses, ['34.120.1.1']);
+  } finally {
+    process.env.ALLOW_PRIVATE_TARGETS = 'true';
   }
 });
 

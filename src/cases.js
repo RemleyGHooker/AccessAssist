@@ -8,7 +8,13 @@
 // Team 19 design requirements through Team 19 extensions (test fault injection, checks_run,
 // Cache-Control); against another team's system they are skipped, not failed.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { fixtures } from './fixtures.js';
+
+// How requests are sent during a run: the deployed tester passes ctx.send, a fetch pinned to the
+// addresses it checked (src/targets.js); otherwise the normal fetch is used.
+const transport = new AsyncLocalStorage();
+const send = (...args) => (transport.getStore() ?? fetch)(...args);
 
 const ERROR_CODES = { 400: ['MISSING_FILE', 'INVALID_WCAG_LEVEL', 'INVALID_TEST_FAULT'], 413: ['FILE_TOO_LARGE'], 415: ['UNSUPPORTED_MEDIA_TYPE'], 422: ['UNPROCESSABLE_FILE'], 503: ['PROCESSING_UNAVAILABLE'] };
 const SEVERITIES = ['critical', 'serious', 'moderate', 'minor'];
@@ -26,7 +32,7 @@ async function call(base, path, init = {}, { allowServerError = false } = {}) {
   const started = Date.now();
   // Redirects are not followed: a redirect is reported as the status it is, and cannot lead
   // the tester to a host it was not given (src/targets.js).
-  const res = await fetch(base.replace(/\/$/, '') + path, { redirect: 'manual', ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const res = await send(base.replace(/\/$/, '') + path, { redirect: 'manual', ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
   const text = await res.text();
   let body = null;
   try { body = JSON.parse(text); } catch { /* non-JSON body is itself a conformance failure */ }
@@ -174,7 +180,7 @@ export const cases = [
     run: async (b) => {
       if (!b.startsWith('https://')) return { outcome: 'skip', message: 'Target is not served over HTTPS (local run); check applies to deployed services only.' };
       try {
-        const res = await fetch(b.replace(/^https:/, 'http:') + '/health', { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
+        const res = await send(b.replace(/^https:/, 'http:') + '/health', { redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
         const loc = res.headers.get('location') ?? '';
         return res.status >= 300 && res.status < 400 && loc.startsWith('https://')
           ? pass(`Plain HTTP redirected to HTTPS (${res.status}).`)
@@ -314,6 +320,17 @@ export const cases = [
       }
       return pass('checks_run matches the criteria table at A and AA, and every issue is under a criterion that ran.');
     } },
+
+  // ---- Phase 6: the format gaps left in REQ-04 (LIM-02). Own system only: the pod contract does not
+  // say that every team must read colors from these places. ----
+  { id: 'T-35', ac: ['AC-04', 'AC-05'], component: 'analyze', name: 'Low contrast set through a CSS variable is reported under 1.4.3', own: true,
+    run: async (b) => expectExactly(b, fixtures.cssVariableHtml, ['1.4.3']) },
+  { id: 'T-36', ac: ['AC-04', 'AC-05'], component: 'analyze', name: 'Low-contrast PDF text is reported under 1.4.3', own: true,
+    run: async (b) => expectExactly(b, fixtures.lowContrastPdf, ['1.4.3']) },
+  { id: 'T-37', ac: ['AC-04', 'AC-05'], component: 'analyze', name: 'PDF text outside the tag structure is reported under 1.3.1', own: true,
+    run: async (b) => expectExactly(b, fixtures.untaggedTextPdf, ['1.3.1']) },
+  { id: 'T-38', ac: ['AC-04', 'AC-05'], component: 'analyze', name: 'Low contrast set by a Word style is reported under 1.4.3', own: true,
+    run: async (b) => expectExactly(b, fixtures.styleContrastDocx, ['1.4.3']) },
 ];
 
 // Pod component list used for component coverage (proposed to the pod in Phase 3).
@@ -325,7 +342,7 @@ export const OWN_ONLY_SKIP = 'checks a Team 19 design requirement through a Team
 export async function runCase(c, base, ctx = {}) {
   if (c.own && !ctx.own) return { outcome: 'skip', message: `${c.name}: ${OWN_ONLY_SKIP}` };
   try {
-    return await c.run(base, ctx);
+    return await transport.run(ctx.send, () => c.run(base, ctx));
   } catch (e) {
     if (e instanceof TargetServerError) return { outcome: 'error', source: 'system', message: `${c.name}: ${e.message}` };
     const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
