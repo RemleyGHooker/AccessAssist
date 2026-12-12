@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: AccessAssist Tester API (course cross-team testing interface)
-  version: 0.5.0
+  version: 0.6.0
   description: >
     Team 19's deployed tester. It runs the Team 19 suite (src/cases.js) against any team's
     system base URL and reports per-test outcomes plus code, component and system coverage.
@@ -39,7 +39,7 @@ paths:
                   description: >
                     System base URL: http(s), no credentials, query or fragment, and its host must
                     resolve only to public addresses (private, loopback, link-local and metadata
-                    addresses are refused).
+                    addresses are refused). Every later request of the session goes to the addresses checked here.
                   examples: ['https://team-b.example.edu/system']
       responses:
         '201':

@@ -26,10 +26,12 @@ export function appliesAt(criterion, wcagLevel) {
 export const MAX_ISSUES_PER_CRITERION = 50;
 
 // Run the rules that apply at the requested level. Returns the issues found, the criteria
-// that were actually checked (checks_run, sorted), and how many issues were left out per criterion.
+// that were actually checked (checks_run, sorted), how many issues were left out per criterion, and
+// notes: sentences rules add to ctx.notes about parts of this file they could not check.
 export async function runRules(rules, ctx, wcagLevel) {
   const active = rules.filter((r) => appliesAt(r.criterion, wcagLevel));
   const issues = [];
+  ctx.notes = [];
   const omitted = {};
   const kept = {};
   for (const rule of active) {
@@ -45,7 +47,7 @@ export async function runRules(rules, ctx, wcagLevel) {
     }
   }
   const checks_run = [...new Set(active.map((r) => r.criterion))].sort(compareCriteria);
-  return { issues, checks_run, omitted };
+  return { issues, checks_run, omitted, notes: ctx.notes };
 }
 
 export function compareCriteria(a, b) {

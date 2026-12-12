@@ -45,6 +45,82 @@ function elements(xml, tag) {
   return out;
 }
 
+// ---------- formatting that comes from styles and table cells (Phase 6, REQ-04) ----------
+
+const UNKNOWN = 'unknown';
+const current = (xml, tag) => xml.split(`<w:${tag}Change`)[0]; // drop the old formatting kept by tracked changes
+
+// A shading element's color: [r, g, b], undefined when it paints nothing, or UNKNOWN for patterns.
+function shadeColor(tag) {
+  if (!tag) return undefined;
+  const pattern = attr(tag, 'w:val') ?? 'clear';
+  const value = pattern === 'solid' ? attr(tag, 'w:color') : attr(tag, 'w:fill');
+  if (!['clear', 'nil', 'solid'].includes(pattern)) return UNKNOWN;
+  return parseHexColor(value) ?? (attr(tag, 'w:themeFill') ? UNKNOWN : undefined);
+}
+
+// Only the properties the contrast check needs; undefined means "not set here".
+function runProps(rPr) {
+  const tag = (name) => rPr.match(new RegExp(`<w:${name}(?=[\\s/>])[^>]*>`))?.[0];
+  const color = tag('color');
+  const highlight = tag('highlight');
+  const size = Number(attr(tag('sz') ?? '', 'w:val'));
+  return {
+    color: color && (parseHexColor(attr(color, 'w:val')) ?? (attr(color, 'w:themeColor') ? UNKNOWN : 'auto')),
+    highlight: highlight && (parseHexColor(HIGHLIGHT[attr(highlight, 'w:val')]) ?? 'none'),
+    shade: shadeColor(tag('shd')),
+    size: size > 0 ? size : undefined,
+    bold: tag('b') ? isOn(rPr, 'b') : undefined,
+    hidden: tag('vanish') ? isOn(rPr, 'vanish') : undefined,
+  };
+}
+
+const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+// Returns styleId -> formatting including everything inherited through basedOn.
+function styleResolver(styleMap) {
+  const done = new Map();
+  return function resolve(id) {
+    const chain = [];
+    for (let s = id; s && styleMap.has(s) && !done.has(s) && !chain.includes(s); s = styleMap.get(s).basedOn) chain.push(s);
+    while (chain.length > 0) {
+      const s = chain.pop();
+      const { run, paraShade, basedOn } = styleMap.get(s);
+      const base = done.get(basedOn) ?? { run: {}, paraShade: undefined };
+      done.set(s, { run: { ...base.run, ...defined(run) }, paraShade: paraShade ?? base.paraShade });
+    }
+    return done.get(id) ?? { run: {}, paraShade: undefined };
+  };
+}
+
+// The table-cell background behind each outermost paragraph, in document order: a color, undefined
+// for none, or UNKNOWN when a table style may paint it (banded rows, header rows).
+function paragraphBackgrounds(body, styledTables) {
+  const out = [];
+  const stack = []; // open tables and cells: { shade }
+  let paragraphs = 0;
+  let owner = null; // the table or cell whose properties are being read
+  for (const m of body.matchAll(/<(\/?)w:(tbl|tc|p|tcPr|tblPr|shd|tblStyle)(?=[\s>/])[^>]*?(\/?)>/g)) {
+    const [tag, closing, name, empty] = m;
+    if (name === 'p') {
+      if (closing) { paragraphs = Math.max(0, paragraphs - 1); continue; }
+      if (paragraphs === 0) out.push(stack[stack.length - 1]?.shade);
+      if (!empty) paragraphs++;
+    } else if (paragraphs > 0) {
+      continue; // a text box inside the paragraph; its text is skipped by the contrast check
+    } else if (name === 'tbl' || name === 'tc') {
+      if (closing) stack.pop(); else if (!empty) stack.push({ shade: stack[stack.length - 1]?.shade }); // starts as what is behind it
+    } else if (name === 'tcPr' || name === 'tblPr') {
+      owner = closing || empty ? null : stack[stack.length - 1] ?? null;
+    } else if (owner && name === 'shd') {
+      owner.shade = shadeColor(tag) ?? owner.shade;
+    } else if (owner && name === 'tblStyle' && styledTables.has(attr(tag, 'w:val'))) {
+      owner.shade = UNKNOWN;
+    }
+  }
+  return out;
+}
+
 export function loadDocx(buffer) {
   let files;
   try {
@@ -66,12 +142,31 @@ export function loadDocx(buffer) {
 
   // styleId -> { name, level } so heading paragraphs are found whatever the UI language.
   const styleMap = new Map();
+  const styledTables = new Set(); // table styles that paint cells, directly or through basedOn
+  let defaultStyle;
   for (const s of elements(styles, 'w:style')) {
-    const id = attr(s.match(/<w:style\b[^>]*>/)?.[0] ?? '', 'w:styleId');
+    const startTag = s.match(/<w:style\b[^>]*>/)?.[0] ?? '';
+    const id = attr(startTag, 'w:styleId');
     const styleName = attr(s.match(/<w:name\b[^>]*>/)?.[0] ?? '', 'w:val') ?? '';
     const outline = s.match(/<w:outlineLvl w:val="(\d)"/);
     const level = /^heading (\d)$/i.test(styleName) ? Number(styleName.slice(-1)) : outline ? Number(outline[1]) + 1 : null;
-    if (id) styleMap.set(id, { name: styleName, level });
+    if (!id) continue;
+    const isTable = attr(startTag, 'w:type') === 'table';
+    const basedOn = attr(s.match(/<w:basedOn\b[^>]*>/)?.[0] ?? '', 'w:val');
+    if (isTable && /<w:shd\b/.test(s)) styledTables.add(id);
+    if (attr(startTag, 'w:type') === 'paragraph' && /^(1|true|on)$/.test(attr(startTag, 'w:default') ?? '')) defaultStyle = id;
+    styleMap.set(id, {
+      name: styleName, level, basedOn,
+      run: isTable ? {} : runProps(current(elements(s, 'w:rPr')[0] ?? '', 'rPr')),
+      paraShade: isTable ? undefined : shadeColor(elements(s, 'w:pPr')[0]?.match(/<w:shd\b[^>]*>/)?.[0]),
+    });
+  }
+  for (const id of styleMap.keys()) {
+    const seen = new Set();
+    for (let s = id; s && !seen.has(s) && seen.size < 50; s = styleMap.get(s)?.basedOn) {
+      seen.add(s);
+      if (styledTables.has(s)) { styledTables.add(id); break; }
+    }
   }
   const defaults = elements(styles, 'w:docDefaults')[0] ?? '';
   const defaultSz = Number(defaults.match(/<w:sz w:val="(\d+)"/)?.[1] ?? 22); // half-points; Word's default is 11 pt
@@ -91,6 +186,10 @@ export function loadDocx(buffer) {
     paragraphs,
     tables: elements(body, 'w:tbl'),
     styles,
+    styleOf: styleResolver(styleMap),
+    defaultStyle,
+    defaultRun: runProps(elements(defaults, 'w:rPr')[0] ?? ''),
+    cellShades: paragraphBackgrounds(body, styledTables),
     settings: part('word/settings.xml'),
     core: part('docProps/core.xml'),
     defaultSz,
@@ -181,34 +280,39 @@ function checkStructure(ctx) {
 
 // ---------- 1.4.3 Contrast (Minimum) ----------
 
+// Word's own order: document defaults, then the paragraph style, then the character style, then
+// formatting applied directly to the text. "Automatic" text color always contrasts, so it passes.
 function checkContrast(ctx) {
   const out = [];
-  for (const p of ctx.paragraphs) {
-    const pPr = elements(p.xml, 'w:pPr')[0] ?? '';
-    const pShade = parseHexColor(attr(pPr.match(/<w:shd\b[^>]*>/)?.[0] ?? '', 'w:fill'));
+  let undetermined = 0;
+  ctx.paragraphs.forEach((p, i) => {
+    if (!p.text) return;
+    const pPr = current(elements(p.xml, 'w:pPr')[0] ?? '', 'pPr');
+    const paraStyle = ctx.styleOf(p.styleId ?? ctx.defaultStyle);
+    const behind = shadeColor(pPr.replace(/<w:rPr\b[\s\S]*/, '').match(/<w:shd\b[^>]*>/)?.[0]) ?? paraStyle.paraShade ?? ctx.cellShades[i] ?? ctx.pageBackground;
     const reported = new Set();
     for (const r of elements(p.xml, 'w:r')) {
       const text = textOf(r);
       if (!text) continue;
-      const rPr = elements(r, 'w:rPr')[0] ?? '';
-      const fg = parseHexColor(attr(rPr.match(/<w:color\b[^>]*>/)?.[0] ?? '', 'w:val'));
-      if (!fg) continue; // "auto" text color always contrasts with its background
-      const highlight = HIGHLIGHT[attr(rPr.match(/<w:highlight\b[^>]*>/)?.[0] ?? '', 'w:val')];
-      const bg = (highlight && parseHexColor(highlight))
-        ?? parseHexColor(attr(rPr.match(/<w:shd\b[^>]*>/)?.[0] ?? '', 'w:fill'))
-        ?? pShade ?? ctx.pageBackground;
-      const halfPoints = Number(rPr.match(/<w:sz w:val="(\d+)"/)?.[1] ?? ctx.defaultSz);
-      const px = (halfPoints / 2) * (4 / 3);
+      if (/<w:txbxContent\b/.test(r)) { undetermined++; continue; } // a text box has its own fill
+      const rPr = current(elements(r, 'w:rPr')[0] ?? '', 'rPr');
+      const charStyle = ctx.styleOf(attr(rPr.match(/<w:rStyle\b[^>]*>/)?.[0] ?? '', 'w:val')).run;
+      const f = { ...ctx.defaultRun, ...defined(paraStyle.run), ...charStyle, ...defined(runProps(rPr)) };
+      if (f.hidden || !f.color || f.color === 'auto') continue;
+      const fg = f.color;
+      const bg = (f.highlight !== 'none' && f.highlight) || (f.shade ?? behind);
+      if (fg === UNKNOWN || bg === UNKNOWN) { undetermined++; continue; }
       const ratio = contrastRatio(fg, bg);
-      const needed = requiredRatio(px, isOn(rPr, 'b'));
+      const needed = requiredRatio(((f.size ?? ctx.defaultSz) / 2) * (4 / 3), Boolean(f.bold));
       const key = `${toHex(fg)}/${toHex(bg)}`;
       if (ratio + 1e-9 >= needed || reported.has(key)) continue;
       reported.add(key);
       out.push(issue({ snippet: `"${truncate(text)}" (paragraph ${p.index})` }, 'serious',
         `Text color ${toHex(fg)} on background ${toHex(bg)} has a contrast ratio of ${Math.floor(ratio * 100) / 100}:1, below the ${needed}:1 minimum, so it is hard to read for people with low vision.`,
-        `Change the font color (Home > Font Color) to a darker shade, or "Automatic", so the contrast ratio is at least ${needed}:1.`));
+        `Change the font color (Home > Font Color) to a darker shade, or "Automatic", so the contrast ratio is at least ${needed}:1. If the color comes from a style, change it once for the whole document with Home > Styles > Modify.`));
     }
-  }
+  });
+  if (undetermined > 0) ctx.notes.push(`Contrast (1.4.3) of ${undetermined} piece(s) of text could not be determined (text boxes, table styles with shading, or theme colors); check them by eye.`);
   return out;
 }
 

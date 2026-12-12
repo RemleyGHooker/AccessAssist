@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: AccessAssist System API (Pod F common interface)
-  version: 0.5.0
+  version: 0.6.0
   description: >
     Common interface for the Pod F ADA Title II accessibility checker (ECE 30861, Teams 19 and 20),
     plus the course cross-team test endpoints. Stateless, no authentication, HTTPS only.
@@ -68,7 +68,8 @@ paths:
         intake but cannot be parsed (for example a corrupt Word archive) returns 422, never results.
         HTML pages with more than 150,000 elements or nested more than 1,000 levels deep are also
         answered with 422 and the reason in the message, so every file of 10 MB or less is answered
-        within 30 seconds without exhausting memory (REQ-03, REQ-12). Any failure during evaluation
+        within 30 seconds without exhausting memory (REQ-03, REQ-12). When part of a file could not be
+        checked (linked stylesheets, text over images, unreadable PDF pages), message says so. Any failure during evaluation
         returns 503 with no issues, never partial results (REQ-09).
 
         Team 19 test extension (not part of the pod contract): a request that names a live test
@@ -221,7 +222,9 @@ components:
         no_violations_detected: { type: boolean, description: 'True exactly when issues is empty (Team 19 extension, optional).' }
         message:
           type: string
-          description: Required when issues is empty. Never a certification of full compliance (REQ-08).
+          description: >
+            Required when issues is empty. Never a certification of full compliance (REQ-08). May also say
+            how many issues were left out and which parts of the file could not be checked.
     Error:
       type: object
       required: [code, message]

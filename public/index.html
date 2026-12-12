@@ -153,7 +153,7 @@
     }
     statusEl.className = 'bad';
     statusEl.textContent = `Found ${issues.length} accessibility problem${issues.length > 1 ? 's' : ''} (checked: ${(body.checks_run || []).join(', ')}).`;
-    results.innerHTML = issues.map((i) => `
+    results.innerHTML = (body.message ? `<div class="card"><p>${esc(body.message)}</p></div>` : '') + issues.map((i) => `
       <article class="card">
         <div class="meta">
           <span class="pill ${esc(i.severity)}">${esc(i.severity)}</span>

@@ -38,10 +38,9 @@ export function createSystemRouter() {
   router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
   // Files live in memory for one request only and are never written to disk (REQ-10).
-  // multer/busboy flags a file whose size EQUALS the limit as too large, but the pod
-  // contract allows files of exactly 10 MB. The limit is set one byte higher so that a
-  // 10 MB file passes and a 10 MB + 1 byte file is still rejected (caught by test T-11).
-  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_SIZE_BYTES + 1, files: 1 } });
+  // multer 2 treats fileSize as the largest size allowed, as the pod contract does: exactly
+  // 10 MB passes and 10 MB + 1 byte is rejected (T-10, T-11). multer 1 needed one byte more.
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_SIZE_BYTES, files: 1 } });
 
   // The base URL itself lists the endpoints, so opening it in a browser doesn't look broken.
   router.get('/', (_req, res) => res.json({

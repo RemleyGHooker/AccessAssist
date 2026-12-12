@@ -1,4 +1,4 @@
-// Team 19 design requirements for Phase 5, used for coverage.model in the tester's report when it
+// Team 19 design requirements (Phase 5, extended in Phase 6), used for coverage.model in the tester's report when it
 // tests our own system (course spec, "Model coverage"). Each requirement is one element of our
 // design models: Figure 1 (request workflow and state model) and Figure 2 (system architecture),
 // Phase 5 versions in Diagrams/phase5/. `tests` lists the suite tests (src/cases.js) that evaluate
@@ -7,7 +7,7 @@
 // docs/design-requirements.md is generated from this file (npm run design:doc) and a unit test
 // fails if the two disagree, or if a requirement names a test that does not exist.
 
-export const DESIGN_VERSION = 'Team 19 design v5.0 (Phase 5: Figure 1 request workflow and state model, Figure 2 architecture)';
+export const DESIGN_VERSION = 'Team 19 design v6.0 (Phase 5 Figure 1 request workflow and state model and Figure 2 architecture, plus the Phase 6 format checks)';
 export const DESIGN_MAPPING_URL = 'https://github.com/RemleyGHooker/AccessAssist/blob/main/docs/design-requirements.md';
 
 export const DESIGN_REQUIREMENTS = [
@@ -59,6 +59,9 @@ export const DESIGN_REQUIREMENTS = [
   { id: 'DR-16', model: 'Figure 2, system router (health and formats)', reqs: ['REQ-02', 'REQ-13'],
     text: 'GET /health answers {"status":"ok"} and GET /formats publishes the accepted types and a limit of at least 10 MB.',
     tests: ['T-03', 'T-12'] },
+  { id: 'DR-17', model: 'Figure 1, Running WCAG rules (Phase 6 format checks)', reqs: ['REQ-04', 'REQ-05'],
+    text: 'Contrast is read from CSS variables, Word styles and PDF drawing instructions as well as direct formatting, and PDF text outside the tag structure is reported; what cannot be determined is named in the message, not guessed.',
+    tests: ['T-35', 'T-36', 'T-37', 'T-38'] },
 ];
 
 // Requirements evaluated by a run: those with at least one mapped test that reached a verdict.
@@ -78,7 +81,7 @@ export function modelCoverage(results) {
 // Markdown for docs/design-requirements.md.
 export function designDoc() {
   const lines = [
-    '# Team 19 design requirements (Phase 5)',
+    '# Team 19 design requirements (Phase 6)',
     '',
     `<!-- Generated from src/design.js by \`npm run design:doc\`. Do not edit by hand; CI fails if this file is out of date. -->`,
     '',
