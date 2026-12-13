@@ -61,9 +61,9 @@ async function runTester(targetUrl) {
   return { session_id, report: await run.json() };
 }
 
-function wellFormedReport(report) {
-  assert.equal(report.results.length, cases.length, 'every planned test appears exactly once');
-  assert.equal(new Set(report.results.map((r) => r.test_id)).size, cases.length);
+function wellFormedReport(report, planned = cases.length) {
+  assert.equal(report.results.length, planned, 'every planned test appears exactly once');
+  assert.equal(new Set(report.results.map((r) => r.test_id)).size, planned);
   for (const r of report.results) {
     assert.ok(['pass', 'fail', 'error', 'skip'].includes(r.outcome));
     assert.ok(r.message.length > 0);
@@ -94,19 +94,16 @@ test('tester against our own system: one stored report, Team 19 design checks ru
   assert.deepEqual(await stored.json(), report);
 });
 
-test('tester against another team\'s system: coverage.model is omitted and Team 19 design checks are skipped', async () => {
+test('tester against another team\'s system: coverage.model is omitted and Team 19 design checks are left out and named', async () => {
   // A second copy of the system on another origin stands in for a podmate's service.
   const other = createApp().listen(0);
   await new Promise((r) => other.once('listening', r));
   try {
     const { report } = await runTester(`http://127.0.0.1:${other.address().port}/system`);
-    wellFormedReport(report);
+    wellFormedReport(report, cases.filter((c) => !c.own).length);
     assert.deepEqual(Object.keys(report.coverage).sort(), ['code', 'component', 'system']);
-    for (const c of cases.filter((x) => x.own)) {
-      const r = report.results.find((x) => x.test_id === c.id);
-      assert.equal(r.outcome, 'skip', c.id);
-      assert.match(r.message, /Team 19/);
-    }
+    assert.deepEqual(report.results.map((r) => r.test_id), cases.filter((c) => !c.own).map((c) => c.id));
+    for (const c of cases.filter((x) => x.own)) assert.ok(report.coverage.system.basis.includes(c.id), c.id);
   } finally {
     other.close();
   }

@@ -4,11 +4,12 @@
 //
 // Phase 5: target_url is checked before any request is sent (src/targets.js, LIM-07), and when
 // the target is Team 19's own system the report adds coverage.model (src/design.js) and runs the
-// Team 19 design checks; cross-team reports omit both.
+// Team 19 design checks. For another team's system those checks are not planned, so the report
+// leaves them out of results and names them in coverage.system.basis.
 
 import express from 'express';
 import { randomUUID } from 'node:crypto';
-import { cases, runCase, COMPONENTS, TOTAL_ACCEPTANCE_CRITERIA } from './cases.js';
+import { plannedCases, runCase, COMPONENTS, TOTAL_ACCEPTANCE_CRITERIA, OWN_ONLY_NOTE } from './cases.js';
 import { modelCoverage } from './design.js';
 import { isOwnSystem, pinnedFetch, resolveTarget } from './targets.js';
 
@@ -77,6 +78,7 @@ export function createTesterRouter() {
 
     s.state = 'running';
     const results = [];
+    const cases = plannedCases(s.own);
     const ctx = { sessionId: id, own: s.own, send: s.send };
     let current = null;
     try {
@@ -136,7 +138,7 @@ function unavailableCoverage(own) {
 
 async function buildReport(session_id, s, results) {
   const evaluated = new Set(results.filter((r) => r.outcome === 'pass' || r.outcome === 'fail').map((r) => r.test_id));
-  const ran = cases.filter((c) => evaluated.has(c.id));
+  const ran = plannedCases(s.own).filter((c) => evaluated.has(c.id));
   // The test interface counts as exercised once system /test/setup succeeded and its report was
   // read by a test that reached a verdict (T-33).
   const components = new Set(ran.map((c) => c.component));
@@ -160,7 +162,7 @@ async function buildReport(session_id, s, results) {
   const coverage = {
     code,
     component: { covered: components.size, total: COMPONENTS.length, basis: `Pod components exercised by at least one executed (pass/fail) test: ${COMPONENTS.join(', ')}.` },
-    system: { covered: acs.size, total: TOTAL_ACCEPTANCE_CRITERIA, basis: 'Pod acceptance criteria AC-01 to AC-13 evaluated by at least one executed (pass/fail) test; each criterion counted once.' },
+    system: { covered: acs.size, total: TOTAL_ACCEPTANCE_CRITERIA, basis: 'Pod acceptance criteria AC-01 to AC-13 evaluated by at least one executed (pass/fail) test; each criterion counted once.' + (s.own ? '' : ` ${OWN_ONLY_NOTE}`) },
   };
   // Model coverage only when testing our own system (course spec, Phase 5); omitted cross-team.
   if (s.own) coverage.model = modelCoverage(results);

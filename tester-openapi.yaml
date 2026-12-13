@@ -7,7 +7,8 @@ info:
     system base URL and reports per-test outcomes plus code, component and system coverage.
     When the target is Team 19's own system, the report also includes model coverage
     (Team 19 design requirements, docs/design-requirements.md) and runs the Team 19 design checks;
-    cross-team reports omit coverage.model and skip those checks.
+    cross-team reports omit coverage.model and leave those checks out of results, naming them
+    in coverage.system.basis.
     Sessions and reports are kept in memory until the instance stops.
   license:
     name: UNLICENSED

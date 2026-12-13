@@ -6,7 +6,7 @@
 // Each test's run(base, ctx) gets ctx = { sessionId, own }: the tester session prepared through
 // system /test/setup, and whether the target is Team 19's own system. Tests marked own: true check
 // Team 19 design requirements through Team 19 extensions (test fault injection, checks_run,
-// Cache-Control); against another team's system they are skipped, not failed.
+// Cache-Control); they are not planned for another team's system (plannedCases).
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fixtures } from './fixtures.js';
@@ -129,7 +129,7 @@ const hasLocation = (i) => i.location !== null && typeof i.location === 'object'
 
 // ---- the suite ----
 // own: true means a Team 19 design check that uses a Team 19 extension; it runs only when the
-// target is our own system (locally, in CI, or the deployed one) and is skipped for other teams.
+// target is our own system (locally, in CI, or the deployed one).
 export const cases = [
   { id: 'T-01', ac: ['AC-01'], component: 'analyze', name: 'Accessible HTML file is accepted and evaluated',
     run: async (b) => isResult(await analyze(b, fixtures.accessibleHtml)) },
@@ -338,6 +338,13 @@ export const COMPONENTS = ['health', 'formats', 'validation', 'analyze', 'test-i
 export const TOTAL_ACCEPTANCE_CRITERIA = 13; // AC-01 to AC-13
 
 export const OWN_ONLY_SKIP = 'checks a Team 19 design requirement through a Team 19 extension that is not in the pod contract, so it runs only against Team 19\'s own system.';
+
+// The tests planned for a target: the pod contract's for every team, plus the Team 19 design checks
+// for our own system.
+export const plannedCases = (own) => cases.filter((c) => own || !c.own);
+
+// Added to cross-team reports so leaving those checks out is visible, not silent.
+export const OWN_ONLY_NOTE = `Not planned for this target because they check Team 19 design requirements outside the pod contract: ${cases.filter((c) => c.own).map((c) => c.id).join(', ')}.`;
 
 export async function runCase(c, base, ctx = {}) {
   if (c.own && !ctx.own) return { outcome: 'skip', message: `${c.name}: ${OWN_ONLY_SKIP}` };
